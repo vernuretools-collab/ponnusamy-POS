@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   SEED_CATEGORIES,
   SEED_INVENTORY,
@@ -11,6 +11,14 @@ import {
   SEED_TABLES,
   SEED_ZONES,
 } from "./seed";
+import { getSupabaseClient, isSupabaseConfigured } from "./supabase";
+import {
+  fetchAllFromSupabase,
+  REALTIME_TABLES,
+  seedAllToSupabase,
+  syncDiffToSupabase,
+  type PosDataSnapshot,
+} from "./supabaseSync";
 import type {
   Bill,
   Category,
@@ -29,23 +37,9 @@ import type {
   Zone,
 } from "./types";
 
-interface Data {
-  settings: RestaurantSettings;
-  staff: Staff[];
-  zones: Zone[];
-  tables: DiningTable[];
-  categories: Category[];
-  menu: MenuItem[];
-  inventory: InventoryItem[];
-  recipes: Record<string, RecipeLine[]>;
-  stockLogs: StockLog[];
-  orders: Order[];
-  kots: KotTicket[];
-  bills: Bill[];
-  nextOrderNumber: number;
-  nextKotNumber: number;
-  nextBillNumber: number;
-}
+export type SyncStatus = "cloud" | "syncing" | "offline" | "local";
+
+type Data = PosDataSnapshot;
 
 const SEED: Data = {
   settings: SEED_SETTINGS,
@@ -81,6 +75,7 @@ export function calcTotals(order: Order, gstPercent: number) {
 
 interface Store extends Data {
   ready: boolean;
+  syncStatus: SyncStatus;
   currentStaff: Staff | null;
   login: (pin: string) => Staff | null;
   logout: () => void;
@@ -133,46 +128,174 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<Data>(SEED);
   const [staffId, setStaffId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(isSupabaseConfigured ? "syncing" : "local");
 
-  // Load from localStorage once on mount + sync across tabs (Waiter <-> Kitchen)
+  const prevDataRef = useRef<Data | null>(null);
+  const lastRemoteRef = useRef<Data | null>(null);
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const inFlightWritesRef = useRef(0);
+
+  // Load localStorage cache first for instant startup, then hydrate & subscribe via Supabase Realtime
   useEffect(() => {
+    let active = true;
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
     const mergeSeedMenuImages = (savedMenu?: MenuItem[]): MenuItem[] => {
       if (!savedMenu) return SEED.menu;
       const seedImgById = Object.fromEntries(SEED.menu.map((m) => [m.id, m.imageUrl]));
       return savedMenu.map((m) => (m.imageUrl ? m : { ...m, imageUrl: seedImgById[m.id] }));
     };
 
-    const load = () => {
+    const applyRemoteSnapshot = (snapshot: Data) => {
+      const fresh: Data = { ...snapshot };
+      lastRemoteRef.current = fresh;
+      prevDataRef.current = fresh;
+      setData(fresh);
+    };
+
+    const loadLocalCache = () => {
       try {
         const raw = localStorage.getItem(DATA_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as Partial<Data>;
-          setData({ ...SEED, ...parsed, menu: mergeSeedMenuImages(parsed.menu) });
+          const merged: Data = { ...SEED, ...parsed, menu: mergeSeedMenuImages(parsed.menu) };
+          applyRemoteSnapshot(merged);
+          return merged;
         }
       } catch {
         /* ignore corrupted storage */
       }
+      prevDataRef.current = SEED;
+      return SEED;
     };
-    load();
+
+    loadLocalCache();
     setStaffId(sessionStorage.getItem(SESSION_KEY));
     setReady(true);
 
+    // Cross-tab sync on the same device
     const onStorage = (e: StorageEvent) => {
       if (e.key === DATA_KEY && e.newValue) {
         try {
           const parsed = JSON.parse(e.newValue) as Partial<Data>;
-          setData({ ...SEED, ...parsed, menu: mergeSeedMenuImages(parsed.menu) });
+          applyRemoteSnapshot({ ...SEED, ...parsed, menu: mergeSeedMenuImages(parsed.menu) });
         } catch {
           /* ignore */
         }
       }
     };
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+
+    // Supabase initial fetch + Realtime multi-device sync
+    const client = getSupabaseClient();
+    if (!client) {
+      return () => window.removeEventListener("storage", onStorage);
+    }
+
+    const pullFromSupabase = async (allowSeed: boolean) => {
+      if (!active) return;
+      try {
+        const { data: remoteData, isEmptyDb } = await fetchAllFromSupabase(client, SEED);
+        if (!active) return;
+        if (isEmptyDb && allowSeed) {
+          await seedAllToSupabase(client, SEED);
+          if (!active) return;
+          applyRemoteSnapshot(SEED);
+        } else {
+          applyRemoteSnapshot(remoteData);
+        }
+        setSyncStatus("cloud");
+      } catch (err) {
+        console.warn("[POS Sync] Supabase unavailable, using local cache:", err);
+        if (active) setSyncStatus("offline");
+      }
+    };
+
+    void pullFromSupabase(true);
+
+    const scheduleRefresh = () => {
+      if (!active) return;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        if (!active || inFlightWritesRef.current > 0) return;
+        void pullFromSupabase(false);
+      }, 350);
+    };
+
+    const channel = client.channel("ponnusami-pos-live");
+    for (const table of REALTIME_TABLES) {
+      channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table },
+        () => {
+          scheduleRefresh();
+        }
+      );
+    }
+    channel.subscribe((status) => {
+      if (!active) return;
+      if (status === "SUBSCRIBED") setSyncStatus("cloud");
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setSyncStatus("offline");
+    });
+
+    const onOnline = () => {
+      if (active) {
+        setSyncStatus("syncing");
+        void pullFromSupabase(false);
+      }
+    };
+    const onOffline = () => {
+      if (active) setSyncStatus("offline");
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    return () => {
+      active = false;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      void client.removeChannel(channel);
+    };
   }, []);
 
+  // Persist to localStorage + push incremental diffs to Supabase
   useEffect(() => {
-    if (ready) localStorage.setItem(DATA_KEY, JSON.stringify(data));
+    if (!ready) return;
+    try {
+      localStorage.setItem(DATA_KEY, JSON.stringify(data));
+    } catch {
+      /* ignore storage quota errors */
+    }
+
+    if (lastRemoteRef.current === data) {
+      prevDataRef.current = data;
+      return;
+    }
+
+    const prev = prevDataRef.current;
+    prevDataRef.current = data;
+
+    const client = getSupabaseClient();
+    if (!client || !prev || prev === data) return;
+
+    inFlightWritesRef.current += 1;
+    setSyncStatus("syncing");
+
+    const prevSnapshot = prev;
+    const nextSnapshot = data;
+    writeQueueRef.current = writeQueueRef.current
+      .then(() => syncDiffToSupabase(client, prevSnapshot, nextSnapshot))
+      .then(() => {
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+        if (inFlightWritesRef.current === 0) setSyncStatus("cloud");
+      })
+      .catch((err) => {
+        console.warn("[POS Sync] Failed to push update to Supabase:", err);
+        inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
+        setSyncStatus("offline");
+      });
   }, [data, ready]);
 
   const nameTaken = useCallback(
@@ -189,6 +312,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return {
       ...data,
       ready,
+      syncStatus,
       currentStaff,
 
       login(pin) {
@@ -646,7 +770,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setData(SEED);
       },
     };
-  }, [data, ready, staffId, nameTaken]);
+  }, [data, ready, syncStatus, staffId, nameTaken]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }

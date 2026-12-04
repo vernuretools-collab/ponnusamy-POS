@@ -8,6 +8,8 @@ import {
   BookOpenIcon,
   BoxesIcon,
   ChefHatIcon,
+  CloudIcon,
+  CloudOffIcon,
   LockIcon,
   LogOutIcon,
   SettingsIcon,
@@ -42,7 +44,7 @@ export function AppShell({
   children: ReactNode;
   requiredPerm?: Permission;
 }) {
-  const { ready, currentStaff, settings, logout } = useStore();
+  const { ready, syncStatus, currentStaff, settings, logout } = useStore();
   const router = useRouter();
   const pathname = usePathname();
 
@@ -100,17 +102,53 @@ export function AppShell({
             })}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => {
-              logout();
-              router.replace("/");
-            }}
-            className="px-3 py-1.5 rounded-lg bg-red-800 hover:bg-red-900 text-xs sm:text-sm font-semibold text-white shrink-0 flex items-center gap-1.5"
-          >
-            <LogOutIcon size={15} />
-            <span>Lock</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              title={
+                syncStatus === "cloud"
+                  ? "Connected to Supabase Live Sync"
+                  : syncStatus === "syncing"
+                  ? "Syncing with Supabase..."
+                  : syncStatus === "offline"
+                  ? "Supabase offline — saved locally"
+                  : "Local device mode (add Supabase keys in .env.local for multi-device sync)"
+              }
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                syncStatus === "cloud"
+                  ? "bg-emerald-500/20 text-emerald-100 border border-emerald-300/30"
+                  : syncStatus === "syncing"
+                  ? "bg-amber-400/20 text-amber-100 border border-amber-300/30"
+                  : "bg-white/15 text-red-100 border border-white/20"
+              }`}
+            >
+              {syncStatus === "cloud" || syncStatus === "syncing" ? (
+                <CloudIcon size={13} />
+              ) : (
+                <CloudOffIcon size={13} />
+              )}
+              <span className="hidden sm:inline">
+                {syncStatus === "cloud"
+                  ? "Live Sync"
+                  : syncStatus === "syncing"
+                  ? "Syncing"
+                  : syncStatus === "offline"
+                  ? "Offline"
+                  : "Local"}
+              </span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => {
+                logout();
+                router.replace("/");
+              }}
+              className="px-3 py-1.5 rounded-lg bg-red-800 hover:bg-red-900 text-xs sm:text-sm font-semibold text-white shrink-0 flex items-center gap-1.5"
+            >
+              <LogOutIcon size={15} />
+              <span>Lock</span>
+            </button>
+          </div>
         </div>
       </header>
 
