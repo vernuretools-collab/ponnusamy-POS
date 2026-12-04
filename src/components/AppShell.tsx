@@ -15,6 +15,7 @@ import {
   SettingsIcon,
   ShieldUserIcon,
   TableIcon,
+  TruckIcon,
 } from "@/components/Icons";
 import { can, type Permission } from "@/lib/permissions";
 import { useStore } from "@/lib/store";
@@ -29,6 +30,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { href: "/tables", label: "Tables", Icon: TableIcon, perm: "TAKE_ORDER" },
+  { href: "/online", label: "Online", Icon: TruckIcon, perm: "ONLINE_ORDER" },
   { href: "/kitchen", label: "Kitchen KOT", Icon: ChefHatIcon, perm: "VIEW_KOT" },
   { href: "/admin/inventory", label: "Inventory", Icon: BoxesIcon, perm: "INVENTORY" },
   { href: "/admin/menu", label: "Menu", Icon: BookOpenIcon, perm: "MANAGE_MENU" },

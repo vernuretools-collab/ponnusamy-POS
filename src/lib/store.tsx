@@ -113,6 +113,7 @@ interface Store extends Data {
   markOrderBilled: (orderId: string) => void;
   settleOrder: (orderId: string, method: PaymentMethod) => { ok: boolean; bill?: Bill; error?: string };
   cancelEmptyOrder: (orderId: string) => void;
+  importOnlineOrder: (order: Order, kot: KotTicket) => void;
 
   // Staff & Restaurant Settings
   addStaff: (member: Omit<Staff, "id">) => { ok: boolean; error?: string };
@@ -712,6 +713,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             ? d.tables.map((t) => (t.id === order.tableId ? { ...t, status: "AVAILABLE" } : t))
             : d.tables,
         }));
+      },
+
+      importOnlineOrder(order, kot) {
+        setData((d) => {
+          if (d.orders.some((o) => o.id === order.id)) return d;
+          return {
+            ...d,
+            orders: [order, ...d.orders],
+            kots: [kot, ...d.kots],
+            nextOrderNumber: Math.max(d.nextOrderNumber, order.orderNumber + 1),
+            nextKotNumber: Math.max(d.nextKotNumber, kot.kotNumber + 1),
+          };
+        });
       },
 
       addStaff(member) {
