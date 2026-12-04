@@ -51,25 +51,28 @@ export default function PinLoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center p-4">
-      <div className="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
+    <div className="min-h-screen bg-[#f6f5f1] bg-[radial-gradient(ellipse_at_top,_rgba(185,28,28,0.08),_transparent_55%)] flex flex-col items-center justify-center p-4">
+      <div className="w-full max-w-[390px] bg-white rounded-[28px] shadow-[0_20px_50px_rgba(24,24,27,0.09)] border border-zinc-200/80 overflow-hidden">
         {/* Brand Header */}
-        <div className="bg-red-700 text-white px-6 py-6 text-center">
-          <div className="w-14 h-14 mx-auto rounded-2xl bg-white/15 flex items-center justify-center font-black text-3xl text-amber-200 shadow-inner">
+        <div className="relative bg-gradient-to-br from-red-700 via-red-700 to-red-900 text-white px-6 pt-7 pb-6 text-center overflow-hidden">
+          <div className="absolute -top-12 -right-12 w-36 h-36 rounded-full bg-amber-400/15 blur-2xl pointer-events-none" />
+          <div className="relative w-14 h-14 mx-auto rounded-2xl bg-white/15 backdrop-blur-xs border border-white/20 flex items-center justify-center font-extrabold text-3xl text-amber-200 shadow-inner">
             P
           </div>
-          <h1 className="mt-3 text-xl font-extrabold tracking-tight">{settings.name}</h1>
-          <p className="text-xs text-red-100 mt-0.5">Enter your 4-digit staff PIN</p>
+          <h1 className="relative mt-3.5 text-xl font-extrabold tracking-tight">{settings.name}</h1>
+          <p className="relative text-xs text-red-100/90 mt-1 font-medium">Enter your 4-digit staff PIN to unlock</p>
         </div>
 
         {/* PIN Dots */}
-        <div className="px-6 pt-6 pb-4">
+        <div className="px-6 pt-6 pb-5">
           <div className="flex justify-center gap-4 mb-3">
             {[0, 1, 2, 3].map((i) => (
               <div
                 key={i}
-                className={`w-4 h-4 rounded-full border-2 transition-all ${
-                  i < pin.length ? "bg-red-700 border-red-700 scale-110" : "border-slate-300 bg-slate-50"
+                className={`w-4 h-4 rounded-full border-2 transition-all duration-150 ${
+                  i < pin.length
+                    ? "bg-red-600 border-red-600 scale-115 shadow-xs shadow-red-600/30"
+                    : "border-zinc-300 bg-zinc-50"
                 }`}
               />
             ))}
@@ -77,13 +80,13 @@ export default function PinLoginPage() {
           <div className="h-5 text-center text-xs font-semibold text-red-600">{error}</div>
 
           {/* Touch Keypad */}
-          <div className="grid grid-cols-3 gap-3 mt-2">
+          <div className="grid grid-cols-3 gap-2.5 mt-2">
             {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
               <button
                 key={d}
                 type="button"
                 onClick={() => pressDigit(d)}
-                className="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-red-100 text-2xl font-bold text-slate-900 transition-colors"
+                className="h-14 rounded-2xl bg-zinc-50 hover:bg-zinc-100 active:scale-[0.96] active:bg-red-50 active:border-red-200 border border-zinc-200/80 text-2xl font-bold text-zinc-900 tabular-nums transition-all shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
               >
                 {d}
               </button>
@@ -91,32 +94,32 @@ export default function PinLoginPage() {
             <button
               type="button"
               onClick={pressClear}
-              className="h-14 rounded-2xl bg-slate-50 hover:bg-slate-200 text-sm font-bold text-slate-600"
+              className="h-14 rounded-2xl bg-white hover:bg-zinc-100 active:scale-[0.96] border border-zinc-200/80 text-xs font-bold uppercase tracking-wider text-zinc-500 transition-all"
             >
               Clear
             </button>
             <button
               type="button"
               onClick={() => pressDigit("0")}
-              className="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-red-100 text-2xl font-bold text-slate-900 transition-colors"
+              className="h-14 rounded-2xl bg-zinc-50 hover:bg-zinc-100 active:scale-[0.96] active:bg-red-50 active:border-red-200 border border-zinc-200/80 text-2xl font-bold text-zinc-900 tabular-nums transition-all shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
             >
               0
             </button>
             <button
               type="button"
               onClick={pressBackspace}
-              className="h-14 rounded-2xl bg-slate-50 hover:bg-slate-200 text-slate-600 flex items-center justify-center"
+              className="h-14 rounded-2xl bg-white hover:bg-zinc-100 active:scale-[0.96] border border-zinc-200/80 text-zinc-600 flex items-center justify-center transition-all"
               aria-label="Backspace"
             >
-              <BackspaceIcon size={22} />
+              <BackspaceIcon size={21} />
             </button>
           </div>
         </div>
 
         {/* Quick Demo PINs */}
-        <div className="bg-slate-50 border-t border-slate-200 px-5 py-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
-            Demo Staff PINs (tap to login)
+        <div className="bg-zinc-50/90 border-t border-zinc-200/70 px-5 py-4">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 mb-2.5">
+            Quick Staff Login
           </div>
           <div className="flex flex-wrap gap-1.5">
             {staff
@@ -126,9 +129,10 @@ export default function PinLoginPage() {
                   key={s.id}
                   type="button"
                   onClick={() => submitPin(s.pin)}
-                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-red-400 text-xs text-slate-700 font-medium shadow-xs"
+                  className="px-2.5 py-1.5 rounded-xl bg-white border border-zinc-200/90 hover:border-red-300 hover:bg-red-50/50 active:scale-[0.97] text-xs text-zinc-700 font-semibold shadow-2xs transition-all flex items-center gap-1.5"
                 >
-                  <span className="font-bold text-red-700">{s.pin}</span> {ROLE_LABEL[s.role].split(" ")[0]}
+                  <span className="font-extrabold text-red-700 tabular-nums">{s.pin}</span>
+                  <span className="text-zinc-500">{ROLE_LABEL[s.role].split(" ")[0]}</span>
                 </button>
               ))}
           </div>

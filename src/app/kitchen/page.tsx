@@ -9,9 +9,9 @@ import { useStore } from "@/lib/store";
 import type { KotStatus, KotTicket, OrderChannel } from "@/lib/types";
 
 const STATUS_META: Record<KotStatus, { label: string; header: string; badge: string }> = {
-  NEW: { label: "New", header: "bg-red-700 text-white", badge: "bg-red-100 text-red-800" },
-  PREPARING: { label: "Preparing", header: "bg-amber-600 text-white", badge: "bg-amber-100 text-amber-800" },
-  READY: { label: "Ready to Serve", header: "bg-emerald-600 text-white", badge: "bg-emerald-100 text-emerald-800" },
+  NEW: { label: "New", header: "bg-red-700 text-white", badge: "bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300" },
+  PREPARING: { label: "Preparing", header: "bg-amber-600 text-white", badge: "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300" },
+  READY: { label: "Ready to Serve", header: "bg-emerald-600 text-white", badge: "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300" },
   SERVED: { label: "Served", header: "bg-slate-600 text-white", badge: "bg-slate-200 text-slate-700" },
 };
 
@@ -72,20 +72,22 @@ export default function KitchenPage() {
 
   return (
     <AppShell requiredPerm="VIEW_KOT">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Kitchen Display (KOT)</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">
+            Kitchen Display (KOT)
+          </h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
             Live kitchen tickets · Auto-syncs across tabs &amp; devices
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <div className="inline-flex bg-white/90 dark:bg-[#181a20] p-1 rounded-2xl border border-zinc-200/80 dark:border-white/10 shadow-2xs gap-1">
           <button
             type="button"
             onClick={() => setTab("ACTIVE")}
-            className={`px-4 py-2 rounded-xl text-sm font-bold ${
-              tab === "ACTIVE" ? "bg-red-700 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-700"
+            className={`px-4 py-2 rounded-xl text-xs sm:text-[13px] font-bold transition-all tabular-nums ${
+              tab === "ACTIVE" ? "bg-red-600 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100/80"
             }`}
           >
             Active ({activeKots.length})
@@ -93,8 +95,8 @@ export default function KitchenPage() {
           <button
             type="button"
             onClick={() => setTab("SERVED")}
-            className={`px-4 py-2 rounded-xl text-sm font-bold ${
-              tab === "SERVED" ? "bg-slate-900 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-700"
+            className={`px-4 py-2 rounded-xl text-xs sm:text-[13px] font-bold transition-all tabular-nums ${
+              tab === "SERVED" ? "bg-zinc-900 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100/80"
             }`}
           >
             Served ({servedKots.length})
@@ -103,14 +105,14 @@ export default function KitchenPage() {
       </div>
 
       {visible.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center max-w-xl mx-auto mt-8 shadow-xs">
-          <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-slate-100 text-slate-700 flex items-center justify-center">
+        <div className="pos-card rounded-3xl p-12 text-center max-w-xl mx-auto mt-8">
+          <div className="w-14 h-14 mx-auto mb-3.5 rounded-2xl bg-zinc-100 dark:bg-white/10 text-zinc-600 dark:text-zinc-400 flex items-center justify-center border border-zinc-200/70">
             <ChefHatIcon size={28} />
           </div>
-          <h2 className="text-lg font-bold text-slate-900">
+          <h2 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">
             {tab === "ACTIVE" ? "No Active KOTs" : "No Served KOTs Yet"}
           </h2>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
             {tab === "ACTIVE"
               ? "When a waiter or cashier sends a KOT from the Table Map, it will appear here right away."
               : "Completed orders marked as served will appear here."}
@@ -129,38 +131,40 @@ export default function KitchenPage() {
             return (
               <div
                 key={kot.id}
-                className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden flex flex-col justify-between"
+                className="pos-card pos-card-hover rounded-2xl overflow-hidden flex flex-col justify-between"
               >
                 <div>
                   {/* Ticket Header */}
-                  <div className={`px-4 py-3 flex items-center justify-between gap-2 ${meta.header}`}>
+                  <div className={`px-4 py-3.5 flex items-center justify-between gap-2 ${meta.header}`}>
                     <div>
-                      <div className="font-extrabold text-base leading-tight">
+                      <div className="font-extrabold text-[15px] leading-tight tabular-nums">
                         KOT #{kot.kotNumber} · {title}
                       </div>
-                      <div className="text-[11px] opacity-90 flex items-center gap-1 mt-0.5">
+                      <div className="text-[11px] opacity-90 flex items-center gap-1 mt-1 font-semibold tabular-nums">
                         <ClockIcon size={12} />
                         <span>{elapsed === 0 ? "Just now" : `${elapsed}m ago`}</span>
                       </div>
                     </div>
-                    <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${CHANNEL_BADGE[kot.channel]}`}>
+                    <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${CHANNEL_BADGE[kot.channel]}`}>
                       {meta.label}
                     </span>
                   </div>
 
                   {/* Ticket Items */}
-                  <div className="p-4 divide-y divide-slate-100">
+                  <div className="p-4 divide-y divide-zinc-100 dark:divide-white/10">
                     {kot.items.map((item, idx) => (
-                      <div key={idx} className="py-2 first:pt-0 last:pb-0">
+                      <div key={idx} className="py-2.5 first:pt-0 last:pb-0">
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <VegBadge isVeg={item.isVeg} />
-                            <span className="font-bold text-sm text-slate-900">{item.name}</span>
+                            <span className="font-bold text-sm text-zinc-900 dark:text-zinc-50">{item.name}</span>
                           </div>
-                          <span className="text-base font-black text-red-700 shrink-0">×{item.qty}</span>
+                          <span className="text-base font-extrabold text-red-600 shrink-0 tabular-nums">
+                            ×{item.qty}
+                          </span>
                         </div>
                         {item.note && (
-                          <div className="mt-1 ml-6 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                          <div className="mt-1.5 ml-6 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 rounded-xl px-2.5 py-1">
                             Note: {item.note}
                           </div>
                         )}
@@ -170,11 +174,11 @@ export default function KitchenPage() {
                 </div>
 
                 {/* Ticket Actions */}
-                <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 flex items-center gap-2">
+                <div className="px-4 py-3 bg-zinc-50/90 dark:bg-[#14161b] border-t border-zinc-200/80 dark:border-white/10 flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => triggerPrint(kot)}
-                    className="p-2 rounded-xl bg-white border border-slate-200 hover:bg-slate-100 text-slate-700"
+                    className="p-2.5 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 hover:bg-zinc-100 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 transition-colors shadow-2xs"
                     aria-label="Print KOT"
                   >
                     <PrinterIcon size={16} />
@@ -184,7 +188,7 @@ export default function KitchenPage() {
                     <button
                       type="button"
                       onClick={() => updateKotStatus(kot.id, "PREPARING")}
-                      className="flex-1 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold"
+                      className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-white text-xs font-extrabold shadow-xs transition-all"
                     >
                       Start Preparing
                     </button>
@@ -194,7 +198,7 @@ export default function KitchenPage() {
                     <button
                       type="button"
                       onClick={() => updateKotStatus(kot.id, "READY")}
-                      className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center justify-center gap-1"
+                      className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1 shadow-xs transition-all"
                     >
                       <CheckIcon size={14} />
                       <span>Mark Ready</span>
@@ -205,7 +209,7 @@ export default function KitchenPage() {
                     <button
                       type="button"
                       onClick={() => updateKotStatus(kot.id, "SERVED")}
-                      className="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-extrabold"
+                      className="flex-1 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white text-xs font-extrabold shadow-xs transition-all"
                     >
                       Mark Served
                     </button>

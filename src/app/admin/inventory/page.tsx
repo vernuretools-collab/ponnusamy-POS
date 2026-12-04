@@ -105,26 +105,26 @@ export default function InventoryPage() {
       {/* Header + Stats */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Inventory &amp; Recipes</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Inventory &amp; Recipes</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
             Track kitchen stock, get low-stock alerts, and auto-deduct ingredients when KOTs are sent.
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
-          <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs">
-            <span className="text-slate-500">Items: </span>
-            <span className="font-extrabold text-slate-900">{inventory.length}</span>
+          <div className="bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-xl px-3.5 py-2 text-xs">
+            <span className="text-zinc-500 dark:text-zinc-400">Items: </span>
+            <span className="font-extrabold text-zinc-900 dark:text-zinc-50">{inventory.length}</span>
           </div>
-          <div className="bg-white border border-slate-200 rounded-xl px-3.5 py-2 text-xs">
-            <span className="text-slate-500">Est. Value: </span>
-            <span className="font-extrabold text-slate-900">₹{totalStockValue.toLocaleString("en-IN")}</span>
+          <div className="bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-xl px-3.5 py-2 text-xs">
+            <span className="text-zinc-500 dark:text-zinc-400">Est. Value: </span>
+            <span className="font-extrabold text-zinc-900 dark:text-zinc-50">₹{totalStockValue.toLocaleString("en-IN")}</span>
           </div>
           <div
             className={`border rounded-xl px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 ${
               lowStockItems.length > 0
-                ? "bg-red-50 border-red-300 text-red-800"
-                : "bg-emerald-50 border-emerald-300 text-emerald-800"
+                ? "bg-red-50 dark:bg-red-500/15 border-red-300 text-red-800 dark:text-red-300"
+                : "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-300 text-emerald-800 dark:text-emerald-300"
             }`}
           >
             <AlertTriangleIcon size={14} />
@@ -135,8 +135,8 @@ export default function InventoryPage() {
 
       {/* Low Stock Alert Banner */}
       {lowStockItems.length > 0 && (
-        <div className="mb-5 bg-red-50 border border-red-200 rounded-2xl p-4">
-          <div className="flex items-center gap-2 text-red-800 font-extrabold text-sm mb-2">
+        <div className="mb-5 bg-red-50 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 rounded-2xl p-4">
+          <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-extrabold text-sm mb-2">
             <AlertTriangleIcon size={16} />
             <span>Low Stock Alert — Restock Needed</span>
           </div>
@@ -144,10 +144,10 @@ export default function InventoryPage() {
             {lowStockItems.map((item) => (
               <div
                 key={item.id}
-                className="bg-white border border-red-200 rounded-xl px-3 py-1.5 flex items-center gap-2.5 text-xs"
+                className="bg-white dark:bg-[#181a20] border border-red-200 dark:border-red-500/30 rounded-xl px-3 py-1.5 flex items-center gap-2.5 text-xs"
               >
-                <span className="font-bold text-slate-900">{item.name}</span>
-                <span className="font-extrabold text-red-700">
+                <span className="font-bold text-zinc-900 dark:text-zinc-50">{item.name}</span>
+                <span className="font-extrabold text-red-700 dark:text-red-300">
                   {item.currentStock} / {item.minStock} {item.unit}
                 </span>
                 <button
@@ -157,7 +157,7 @@ export default function InventoryPage() {
                     setAdjustQty("");
                     setAdjustReason("Restock purchase");
                   }}
-                  className="px-2 py-0.5 rounded-lg bg-red-700 hover:bg-red-800 text-white font-bold"
+                  className="px-2 py-0.5 rounded-lg bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white font-bold"
                 >
                   Restock
                 </button>
@@ -180,8 +180,10 @@ export default function InventoryPage() {
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`px-4 py-2 rounded-xl text-sm font-bold whitespace-nowrap ${
-              tab === t.id ? "bg-slate-900 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-700"
+            className={`px-4 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-colors ${
+              tab === t.id
+                ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 shadow-sm"
+                : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/10"
             }`}
           >
             {t.label}
@@ -193,20 +195,20 @@ export default function InventoryPage() {
       {tab === "STOCK" && (
         <div className="space-y-5">
           {/* Add Ingredient Form */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <h2 className="text-base font-bold text-slate-900 mb-3">Add Ingredient</h2>
+          <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
+            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-50 mb-3">Add Ingredient</h2>
             <form onSubmit={handleAddIngredient} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Ingredient name"
-                className="lg:col-span-2 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="lg:col-span-2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
               <select
                 value={unit}
                 onChange={(e) => setUnit(e.target.value as InventoryUnit)}
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20]"
               >
                 {UNITS.map((u) => (
                   <option key={u} value={u}>
@@ -221,7 +223,7 @@ export default function InventoryPage() {
                 value={currentStock}
                 onChange={(e) => setCurrentStock(e.target.value)}
                 placeholder="Opening stock"
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
               <input
                 type="number"
@@ -230,7 +232,7 @@ export default function InventoryPage() {
                 value={minStock}
                 onChange={(e) => setMinStock(e.target.value)}
                 placeholder="Min alert level"
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
               <input
                 type="number"
@@ -238,11 +240,11 @@ export default function InventoryPage() {
                 value={costPerUnit}
                 onChange={(e) => setCostPerUnit(e.target.value)}
                 placeholder="Cost ₹ / unit"
-                className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
               <button
                 type="submit"
-                className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-bold flex items-center justify-center gap-1"
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold flex items-center justify-center gap-1"
               >
                 <PlusIcon size={15} />
                 <span>Add</span>
@@ -252,7 +254,7 @@ export default function InventoryPage() {
                 value={supplier}
                 onChange={(e) => setSupplier(e.target.value)}
                 placeholder="Supplier name (optional)"
-                className="sm:col-span-2 lg:col-span-3 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="sm:col-span-2 lg:col-span-3 px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </form>
             {formError && <p className="text-xs font-semibold text-red-600 mt-2">{formError}</p>}
@@ -261,20 +263,20 @@ export default function InventoryPage() {
           {/* Search & Low Filter */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="relative w-full sm:w-72">
-              <SearchIcon size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <SearchIcon size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search ingredients..."
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-white border border-slate-200 text-sm"
+                className="w-full pl-9 pr-3 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-sm"
               />
             </div>
             <button
               type="button"
               onClick={() => setLowOnly((v) => !v)}
               className={`px-3.5 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 ${
-                lowOnly ? "bg-red-700 border-red-700 text-white" : "bg-white border-slate-200 text-slate-700"
+                lowOnly ? "bg-red-700 border-red-700 text-white" : "bg-white dark:bg-[#181a20] border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
               }`}
             >
               <AlertTriangleIcon size={14} />
@@ -289,25 +291,25 @@ export default function InventoryPage() {
               return (
                 <div
                   key={item.id}
-                  className={`bg-white rounded-2xl border p-4 shadow-xs flex flex-col justify-between gap-3 ${
-                    isLow ? "border-red-300 bg-red-50/30" : "border-slate-200"
+                  className={`bg-white dark:bg-[#181a20] rounded-2xl border p-4 shadow-xs flex flex-col justify-between gap-3 ${
+                    isLow ? "border-red-300 bg-red-50/30" : "border-zinc-200/80 dark:border-white/10"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-extrabold text-slate-900">{item.name}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">
+                      <div className="font-extrabold text-zinc-900 dark:text-zinc-50">{item.name}</div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
                         Min alert: {item.minStock} {item.unit} · ₹{item.costPerUnit}/{item.unit}
                       </div>
-                      {item.supplier && <div className="text-xs text-slate-500">Supplier: {item.supplier}</div>}
+                      {item.supplier && <div className="text-xs text-zinc-500 dark:text-zinc-400">Supplier: {item.supplier}</div>}
                     </div>
                     <div className="text-right">
-                      <div className={`text-xl font-black ${isLow ? "text-red-700" : "text-slate-900"}`}>
+                      <div className={`text-xl font-black ${isLow ? "text-red-700 dark:text-red-300" : "text-zinc-900 dark:text-zinc-50"}`}>
                         {item.currentStock} <span className="text-xs font-bold">{item.unit}</span>
                       </div>
                       <span
                         className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          isLow ? "bg-red-100 text-red-800" : "bg-emerald-100 text-emerald-800"
+                          isLow ? "bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300" : "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300"
                         }`}
                       >
                         {isLow ? "Low Stock" : "Healthy"}
@@ -315,7 +317,7 @@ export default function InventoryPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center gap-2 pt-2 border-t border-zinc-100">
                     <button
                       type="button"
                       onClick={() => {
@@ -323,7 +325,7 @@ export default function InventoryPage() {
                         setAdjustQty("");
                         setAdjustReason("Restock purchase");
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-1"
                     >
                       <PlusIcon size={13} />
                       <span>Restock</span>
@@ -335,7 +337,7 @@ export default function InventoryPage() {
                         setAdjustQty("");
                         setAdjustReason("Kitchen wastage");
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold flex items-center gap-1"
+                      className="px-3 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 dark:hover:bg-amber-500/30 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center gap-1 transition-colors"
                     >
                       <MinusIcon size={13} />
                       <span>Deduct</span>
@@ -348,14 +350,14 @@ export default function InventoryPage() {
                           updateInventoryItem(item.id, { minStock: Math.max(0, Number(nextMin)) });
                         }
                       }}
-                      className="px-2.5 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                      className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 text-xs font-bold"
                     >
                       Min
                     </button>
                     <button
                       type="button"
                       onClick={() => deleteInventoryItem(item.id)}
-                      className="px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold ml-auto"
+                      className="px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 text-red-700 dark:text-red-300 text-xs font-bold ml-auto"
                     >
                       Delete
                     </button>
@@ -375,27 +377,27 @@ export default function InventoryPage() {
             return (
               <div
                 key={dish.id}
-                className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs flex flex-col justify-between gap-3"
+                className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs flex flex-col justify-between gap-3"
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-2">
                     <div className="flex items-center gap-2">
                       <VegBadge isVeg={dish.isVeg} />
-                      <span className="font-bold text-sm text-slate-900">{dish.name}</span>
+                      <span className="font-bold text-sm text-zinc-900 dark:text-zinc-50">{dish.name}</span>
                     </div>
-                    <span className="text-xs font-bold text-slate-500">₹{dish.price}</span>
+                    <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400">₹{dish.price}</span>
                   </div>
                   {lines.length === 0 ? (
-                    <p className="text-xs text-slate-400">No ingredients mapped yet.</p>
+                    <p className="text-xs text-zinc-400">No ingredients mapped yet.</p>
                   ) : (
-                    <ul className="space-y-1 text-xs text-slate-700">
+                    <ul className="space-y-1 text-xs text-zinc-700 dark:text-zinc-200">
                       {lines.map((l, idx) => {
                         const inv = invById[l.inventoryItemId];
                         if (!inv) return null;
                         return (
                           <li key={idx} className="flex justify-between">
                             <span>{inv.name}</span>
-                            <span className="font-bold text-slate-900">
+                            <span className="font-bold text-zinc-900 dark:text-zinc-50">
                               {l.qtyPerDish} {inv.unit}
                             </span>
                           </li>
@@ -407,7 +409,7 @@ export default function InventoryPage() {
                 <button
                   type="button"
                   onClick={() => openRecipeEditor(dish.id)}
-                  className="w-full py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold"
+                  className="w-full py-2 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-800 dark:text-zinc-100 text-xs font-bold"
                 >
                   {lines.length > 0 ? "Edit Recipe" : "Map Ingredients"}
                 </button>
@@ -419,27 +421,27 @@ export default function InventoryPage() {
 
       {/* TAB 3: STOCK HISTORY LOG */}
       {tab === "LOGS" && (
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="pos-card rounded-2xl overflow-hidden">
           {stockLogs.length === 0 ? (
-            <div className="p-10 text-center text-slate-500 text-sm">
-              <div className="w-12 h-12 mx-auto mb-2 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-600">
+            <div className="p-10 text-center text-zinc-500 dark:text-zinc-400 text-sm">
+              <div className="w-12 h-12 mx-auto mb-2 rounded-2xl bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400">
                 <BoxesIcon size={22} />
               </div>
               No stock movements yet. Restock an item or send a KOT to see automatic deductions logged here.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-zinc-100 dark:divide-white/10">
               {stockLogs.map((log) => (
                 <div key={log.id} className="px-4 py-3 flex items-center justify-between gap-3 text-sm">
                   <div>
-                    <div className="font-bold text-slate-900">{log.itemName}</div>
-                    <div className="text-xs text-slate-500">
+                    <div className="font-bold text-zinc-900 dark:text-zinc-50">{log.itemName}</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">
                       {log.reason} · {log.staffName} · {new Date(log.createdAt).toLocaleString("en-IN")}
                     </div>
                   </div>
                   <div
                     className={`font-extrabold text-sm shrink-0 ${
-                      log.delta > 0 ? "text-emerald-700" : "text-red-700"
+                      log.delta > 0 ? "text-emerald-700 dark:text-emerald-300" : "text-red-700 dark:text-red-300"
                     }`}
                   >
                     {log.delta > 0 ? `+${log.delta}` : log.delta} {log.unit}
@@ -453,26 +455,26 @@ export default function InventoryPage() {
 
       {/* Restock / Deduct Modal */}
       {adjusting && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form onSubmit={submitAdjustment} className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-2xl space-y-3">
+        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={submitAdjustment} className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-extrabold text-slate-900">
+              <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">
                 {adjusting.mode === "IN" ? "Restock" : "Deduct"} {adjusting.item.name}
               </h3>
               <button
                 type="button"
                 onClick={() => setAdjusting(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"
+                className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />
               </button>
             </div>
-            <div className="text-xs text-slate-500">
+            <div className="text-xs text-zinc-500 dark:text-zinc-400">
               Current stock: <strong>{adjusting.item.currentStock} {adjusting.item.unit}</strong>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">
                 Quantity ({adjusting.item.unit})
               </label>
               <input
@@ -483,23 +485,23 @@ export default function InventoryPage() {
                 required
                 value={adjustQty}
                 onChange={(e) => setAdjustQty(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Reason</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Reason</label>
               <input
                 type="text"
                 value={adjustReason}
                 onChange={(e) => setAdjustReason(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setAdjusting(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-700"
+                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-sm font-bold text-zinc-700 dark:text-zinc-200"
               >
                 Cancel
               </button>
@@ -518,17 +520,17 @@ export default function InventoryPage() {
 
       {/* Recipe Editor Modal */}
       {editingDish && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-2xl p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h3 className="text-lg font-extrabold text-slate-900">Recipe: {editingDish.name}</h3>
-                <p className="text-xs text-slate-500">Auto-deducted per 1 plate when KOT is sent</p>
+                <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Recipe: {editingDish.name}</h3>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">Auto-deducted per 1 plate when KOT is sent</p>
               </div>
               <button
                 type="button"
                 onClick={() => setEditingDishId(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"
+                className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />
@@ -545,7 +547,7 @@ export default function InventoryPage() {
                         prev.map((l, i) => (i === idx ? { ...l, inventoryItemId: e.target.value } : l))
                       )
                     }
-                    className="flex-1 px-2.5 py-2 rounded-xl border border-slate-300 text-xs bg-white"
+                    className="flex-1 px-2.5 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-xs bg-white dark:bg-[#181a20]"
                   >
                     {inventory.map((inv) => (
                       <option key={inv.id} value={inv.id}>
@@ -563,12 +565,12 @@ export default function InventoryPage() {
                         prev.map((l, i) => (i === idx ? { ...l, qtyPerDish: Number(e.target.value) || 0 } : l))
                       )
                     }
-                    className="w-24 px-2.5 py-2 rounded-xl border border-slate-300 text-xs"
+                    className="w-24 px-2.5 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-xs"
                   />
                   <button
                     type="button"
                     onClick={() => setDraftLines((prev) => prev.filter((_, i) => i !== idx))}
-                    className="p-2 rounded-lg bg-red-50 text-red-700"
+                    className="p-2 rounded-lg bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300"
                     aria-label="Remove ingredient"
                   >
                     <CloseIcon size={14} />
@@ -582,17 +584,17 @@ export default function InventoryPage() {
               onClick={() =>
                 setDraftLines((prev) => [...prev, { inventoryItemId: inventory[0]?.id ?? "", qtyPerDish: 0.1 }])
               }
-              className="text-xs font-bold text-red-700 hover:underline flex items-center gap-1"
+              className="text-xs font-bold text-red-700 dark:text-red-300 hover:underline flex items-center gap-1"
             >
               <PlusIcon size={14} />
               <span>Add Ingredient</span>
             </button>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
               <button
                 type="button"
                 onClick={() => setEditingDishId(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-700"
+                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-sm font-bold text-zinc-700 dark:text-zinc-200"
               >
                 Cancel
               </button>
@@ -602,7 +604,7 @@ export default function InventoryPage() {
                   setDishRecipe(editingDish.id, draftLines);
                   setEditingDishId(null);
                 }}
-                className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-bold"
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold"
               >
                 Save Recipe
               </button>

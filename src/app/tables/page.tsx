@@ -5,34 +5,45 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { CloseIcon, SettingsIcon, ShoppingBagIcon, TruckIcon, UsersIcon } from "@/components/Icons";
+import { TableVisual } from "@/components/TableVisual";
 import { can } from "@/lib/permissions";
 import { calcTotals, useStore } from "@/lib/store";
-import type { OrderChannel, TableStatus } from "@/lib/types";
+import type { DiningTable, OrderChannel, TableStatus, Zone } from "@/lib/types";
 
-const STATUS_STYLE: Record<TableStatus, { card: string; badge: string; label: string; dot: string }> = {
+const STATUS_STYLE: Record<
+  TableStatus,
+  {
+    card: string;
+    badge: string;
+    label: string;
+    dot: string;
+    pulse?: boolean;
+  }
+> = {
   AVAILABLE: {
-    card: "bg-white border-emerald-300 hover:border-emerald-500",
-    badge: "bg-emerald-100 text-emerald-800",
+    card: "bg-white dark:bg-[#181a20] border-zinc-200/90 dark:border-white/10 hover:border-emerald-400 dark:hover:border-emerald-500/70",
+    badge: "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-500/30",
     label: "Available",
     dot: "bg-emerald-500",
   },
   OCCUPIED: {
-    card: "bg-orange-50 border-orange-300 hover:border-orange-500",
-    badge: "bg-orange-100 text-orange-800",
+    card: "bg-gradient-to-b from-amber-50/80 to-white dark:from-amber-500/10 dark:to-[#181a20] border-amber-300 dark:border-amber-500/50 hover:border-amber-500 shadow-amber-500/10",
+    badge: "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30",
     label: "Occupied",
-    dot: "bg-orange-500",
+    dot: "bg-amber-500",
+    pulse: true,
   },
   BILLED: {
-    card: "bg-blue-50 border-blue-300 hover:border-blue-500",
-    badge: "bg-blue-100 text-blue-800",
+    card: "bg-gradient-to-b from-sky-50/80 to-white dark:from-sky-500/10 dark:to-[#181a20] border-sky-300 dark:border-sky-500/50 hover:border-sky-500 shadow-sky-500/10",
+    badge: "bg-sky-100 dark:bg-sky-500/20 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-500/30",
     label: "Bill Printed",
-    dot: "bg-blue-500",
+    dot: "bg-sky-500",
   },
   BLOCKED: {
-    card: "bg-slate-100 border-slate-300 opacity-75",
-    badge: "bg-slate-200 text-slate-700",
+    card: "bg-zinc-100/80 dark:bg-zinc-900/70 border-zinc-200 dark:border-white/5 opacity-65",
+    badge: "bg-zinc-200/90 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border border-zinc-300/70 dark:border-white/10",
     label: "Blocked",
-    dot: "bg-slate-400",
+    dot: "bg-zinc-400",
   },
 };
 
@@ -40,21 +51,43 @@ export default function TablesPage() {
   const { zones, tables, orders, settings, currentStaff, openTableOrder, createQuickOrder } = useStore();
   const router = useRouter();
   const [selectedZone, setSelectedZone] = useState<string>("ALL");
+  const [statusFilter, setStatusFilter] = useState<TableStatus | "ALL">("ALL");
   const [onlineModal, setOnlineModal] = useState<"SWIGGY" | "ZOMATO" | null>(null);
   const [externalId, setExternalId] = useState("");
 
+  const zoneOrder = new Map(zones.map((z, idx) => [z.id, idx]));
+  const sortedTables = [...tables].sort((a, b) => {
+    const za = zoneOrder.get(a.zoneId) ?? 999;
+    const zb = zoneOrder.get(b.zoneId) ?? 999;
+    if (za !== zb) return za - zb;
+    return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  });
+
+  const zoneTables =
+    selectedZone === "ALL" ? sortedTables : sortedTables.filter((t) => t.zoneId === selectedZone);
+
   const visibleTables =
-    selectedZone === "ALL" ? tables : tables.filter((t) => t.zoneId === selectedZone);
+    statusFilter === "ALL" ? zoneTables : zoneTables.filter((t) => t.status === statusFilter);
 
   const activeQuickOrders = orders.filter(
     (o) => o.channel !== "DINE_IN" && (o.status === "OPEN" || o.status === "BILLED")
   );
 
+  const activeDineInOrders = orders.filter(
+    (o) => o.channel === "DINE_IN" && (o.status === "OPEN" || o.status === "BILLED")
+  );
+  const runningDineInTotal = activeDineInOrders.reduce(
+    (sum, o) => sum + calcTotals(o, settings.gstPercent).total,
+    0
+  );
+  const totalOccupiedAll = tables.filter((t) => t.status === "OCCUPIED" || t.status === "BILLED").length;
+  const occupancyPct = tables.length > 0 ? Math.round((totalOccupiedAll / tables.length) * 100) : 0;
+
   const counts = {
-    AVAILABLE: visibleTables.filter((t) => t.status === "AVAILABLE").length,
-    OCCUPIED: visibleTables.filter((t) => t.status === "OCCUPIED").length,
-    BILLED: visibleTables.filter((t) => t.status === "BILLED").length,
-    BLOCKED: visibleTables.filter((t) => t.status === "BLOCKED").length,
+    AVAILABLE: zoneTables.filter((t) => t.status === "AVAILABLE").length,
+    OCCUPIED: zoneTables.filter((t) => t.status === "OCCUPIED").length,
+    BILLED: zoneTables.filter((t) => t.status === "BILLED").length,
+    BLOCKED: zoneTables.filter((t) => t.status === "BLOCKED").length,
   };
 
   const zoneById = Object.fromEntries(zones.map((z) => [z.id, z]));
@@ -70,12 +103,94 @@ export default function TablesPage() {
     router.push(`/order/${orderId}`);
   }
 
+  function renderTableCard(table: DiningTable) {
+    const st = STATUS_STYLE[table.status];
+    const runningOrder = orders.find(
+      (o) => o.tableId === table.id && (o.status === "OPEN" || o.status === "BILLED")
+    );
+    const runningTotal = runningOrder ? calcTotals(runningOrder, settings.gstPercent).total : 0;
+    const itemCount = runningOrder ? runningOrder.items.reduce((s, i) => s + i.qty, 0) : 0;
+
+    return (
+      <button
+        key={table.id}
+        type="button"
+        disabled={table.status === "BLOCKED"}
+        onClick={() => handleTableClick(table.id)}
+        className={`group relative overflow-hidden text-left rounded-2xl border p-3.5 pos-card-hover flex flex-col justify-between transition-all shadow-[0_1px_2px_rgba(24,24,27,0.04)] ${st.card} ${
+          table.status === "BLOCKED"
+            ? "cursor-not-allowed"
+            : "active:scale-[0.97] hover:-translate-y-0.5"
+        }`}
+      >
+        {/* Top Meta Row */}
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-zinc-500 dark:text-zinc-400 tabular-nums">
+            <UsersIcon size={12} />
+            <span>{table.seats} seats</span>
+          </span>
+          {runningOrder && itemCount > 0 ? (
+            <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 tabular-nums">
+              {itemCount} {itemCount === 1 ? "item" : "items"}
+            </span>
+          ) : (
+            <span className={`w-2 h-2 rounded-full ${st.dot} ${st.pulse ? "animate-pulse" : ""}`} />
+          )}
+        </div>
+
+        {/* Center Visual Dining Table & Chairs */}
+        <div className="my-1 group-hover:scale-[1.03] transition-transform duration-200">
+          <TableVisual name={table.name} seats={table.seats} status={table.status} />
+        </div>
+
+        {/* Bottom Status & Running Total */}
+        <div className="mt-2 pt-2.5 border-t border-zinc-900/5 dark:border-white/5 flex items-center justify-between gap-2">
+          <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full ${st.badge}`}>
+            <span className={`w-1.5 h-1.5 rounded-full ${st.dot} ${st.pulse ? "animate-pulse" : ""}`} />
+            {st.label}
+          </span>
+
+          {runningOrder && runningTotal > 0 ? (
+            <span className="text-[15px] font-extrabold text-zinc-900 dark:text-white tabular-nums">
+              ₹{runningTotal}
+            </span>
+          ) : table.status === "BLOCKED" && table.blockedReason ? (
+            <span className="text-[11px] text-zinc-400 truncate max-w-[90px]">{table.blockedReason}</span>
+          ) : (
+            <span className="text-[11px] font-semibold text-zinc-400 dark:text-zinc-500 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+              Tap to open
+            </span>
+          )}
+        </div>
+      </button>
+    );
+  }
+
+  // Group tables by zone when viewing All Zones
+  const groupedZones: { zone: Zone; items: DiningTable[] }[] =
+    selectedZone === "ALL"
+      ? zones
+          .map((z) => ({
+            zone: z,
+            items: visibleTables.filter((t) => t.zoneId === z.id),
+          }))
+          .filter((g) => g.items.length > 0)
+      : (() => {
+          const z = zoneById[selectedZone];
+          return z && visibleTables.length > 0 ? [{ zone: z, items: visibleTables }] : [];
+        })();
+
   return (
     <AppShell requiredPerm="TAKE_ORDER">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      {/* Header Row */}
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Table Map</h1>
-          <p className="text-sm text-slate-500">Tap any table to take orders, send KOT, or generate a bill</p>
+          <h1 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-zinc-900 dark:text-white">
+            Floor &amp; Table Map
+          </h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+            Live dining floor plan · Tap any table to take orders, fire KOT, or bill
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -84,7 +199,7 @@ export default function TablesPage() {
               <button
                 type="button"
                 onClick={() => startQuick("TAKEAWAY")}
-                className="px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 active:scale-[0.98] text-white text-xs sm:text-[13px] font-bold flex items-center gap-1.5 shadow-xs transition-all"
               >
                 <ShoppingBagIcon size={15} />
                 <span>Takeaway</span>
@@ -95,7 +210,7 @@ export default function TablesPage() {
                   setExternalId("");
                   setOnlineModal("SWIGGY");
                 }}
-                className="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 active:scale-[0.98] text-white text-xs sm:text-[13px] font-bold flex items-center gap-1.5 shadow-xs transition-all"
               >
                 <TruckIcon size={15} />
                 <span>Swiggy</span>
@@ -106,7 +221,7 @@ export default function TablesPage() {
                   setExternalId("");
                   setOnlineModal("ZOMATO");
                 }}
-                className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs sm:text-[13px] font-bold flex items-center gap-1.5 shadow-xs transition-all"
               >
                 <TruckIcon size={15} />
                 <span>Zomato</span>
@@ -117,20 +232,88 @@ export default function TablesPage() {
           {can(currentStaff?.role, "MANAGE_TABLES") && (
             <Link
               href="/admin/tables"
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#181a20] hover:bg-zinc-50 dark:hover:bg-white/5 border border-zinc-200/90 dark:border-white/10 text-zinc-800 dark:text-zinc-200 text-xs sm:text-[13px] font-bold flex items-center gap-1.5 shadow-2xs transition-all"
             >
-              <SettingsIcon size={15} />
-              <span>Zones &amp; Tables</span>
+              <SettingsIcon size={15} className="text-zinc-500 dark:text-zinc-400" />
+              <span>Manage Zones</span>
             </Link>
           )}
         </div>
       </div>
 
+      {/* Live Floor Summary Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-5">
+        <div className="pos-card rounded-2xl p-4 flex items-center justify-between gap-4">
+          <div className="min-w-0 flex-1">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Floor Occupancy
+            </div>
+            <div className="flex items-baseline gap-2 mt-1">
+              <span className="text-2xl font-extrabold text-zinc-900 dark:text-white tabular-nums">
+                {totalOccupiedAll}/{tables.length}
+              </span>
+              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {occupancyPct}% busy
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-zinc-100 dark:bg-white/10 rounded-full overflow-hidden mt-2">
+              <div
+                className="h-full bg-gradient-to-r from-emerald-500 to-amber-500 rounded-full transition-all duration-300"
+                style={{ width: `${occupancyPct}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="pos-card rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Running Dine-In Bills
+            </div>
+            <div className="text-2xl font-extrabold text-zinc-900 dark:text-white mt-1 tabular-nums">
+              ₹{runningDineInTotal}
+            </div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
+              {activeDineInOrders.length} active {activeDineInOrders.length === 1 ? "table" : "tables"}
+            </div>
+          </div>
+          <div className="w-10 h-10 rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200/70 dark:border-amber-500/20 text-amber-600 dark:text-amber-400 flex items-center justify-center font-extrabold text-lg">
+            ₹
+          </div>
+        </div>
+
+        <div className="pos-card rounded-2xl p-4 flex items-center justify-between">
+          <div>
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Active Takeaway &amp; Online
+            </div>
+            <div className="text-2xl font-extrabold text-zinc-900 dark:text-white mt-1 tabular-nums">
+              {activeQuickOrders.length}
+            </div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+              Swiggy, Zomato &amp; Takeaway
+            </div>
+          </div>
+          <div className="w-10 h-10 rounded-2xl bg-red-50 dark:bg-red-500/15 border border-red-200/70 dark:border-red-500/20 text-red-600 dark:text-red-400 flex items-center justify-center">
+            <TruckIcon size={19} />
+          </div>
+        </div>
+      </div>
+
       {/* Active Takeaway / Swiggy / Zomato Orders */}
       {activeQuickOrders.length > 0 && (
-        <div className="mb-5 bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-2.5">
-            Active Takeaway &amp; Online Orders ({activeQuickOrders.length})
+        <div className="mb-5 pos-card rounded-2xl p-4">
+          <div className="flex items-center justify-between mb-3">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 flex items-center gap-2">
+              <span className="w-2 h-2 rounded-full bg-orange-500 animate-pulse" />
+              Active Takeaway &amp; Online Queue ({activeQuickOrders.length})
+            </div>
+            <Link
+              href="/online"
+              className="text-xs font-bold text-red-600 dark:text-red-400 hover:underline"
+            >
+              View Online Hub
+            </Link>
           </div>
           <div className="flex flex-wrap gap-2">
             {activeQuickOrders.map((o) => {
@@ -140,21 +323,23 @@ export default function TablesPage() {
                   ? "bg-orange-500 text-white"
                   : o.channel === "ZOMATO"
                     ? "bg-red-600 text-white"
-                    : "bg-teal-700 text-white";
+                    : "bg-teal-600 text-white";
               return (
                 <button
                   key={o.id}
                   type="button"
                   onClick={() => router.push(`/order/${o.id}`)}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:border-slate-400 flex items-center gap-2.5 text-left"
+                  className="px-3.5 py-2 rounded-xl border border-zinc-200/90 dark:border-white/10 bg-zinc-50/80 dark:bg-white/5 hover:bg-white dark:hover:bg-white/10 hover:border-zinc-300 active:scale-[0.98] flex items-center gap-2.5 text-left transition-all shadow-2xs"
                 >
-                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${badgeColor}`}>
+                  <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-md tracking-wide ${badgeColor}`}>
                     {o.channel}
                   </span>
-                  <span className="text-sm font-bold text-slate-900">
+                  <span className="text-sm font-bold text-zinc-900 dark:text-white tabular-nums">
                     {o.externalOrderId ? `#${o.externalOrderId}` : `Order #${o.orderNumber}`}
                   </span>
-                  <span className="text-xs font-extrabold text-slate-700">₹{total}</span>
+                  <span className="text-xs font-extrabold text-zinc-700 dark:text-zinc-200 bg-white dark:bg-zinc-800 px-2 py-0.5 rounded-lg border border-zinc-200/80 dark:border-white/10 tabular-nums">
+                    ₹{total}
+                  </span>
                 </button>
               );
             })}
@@ -162,107 +347,98 @@ export default function TablesPage() {
         </div>
       )}
 
-      {/* Zone Filter Tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-2 mb-4">
-        <button
-          type="button"
-          onClick={() => setSelectedZone("ALL")}
-          className={`px-4 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-colors ${
-            selectedZone === "ALL"
-              ? "bg-red-700 text-white shadow-sm"
-              : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
-          }`}
-        >
-          All Zones ({tables.length})
-        </button>
-        {zones.map((z) => {
-          const count = tables.filter((t) => t.zoneId === z.id).length;
-          const active = selectedZone === z.id;
-          return (
-            <button
-              key={z.id}
-              type="button"
-              onClick={() => setSelectedZone(z.id)}
-              className={`px-4 py-2 rounded-xl text-sm font-bold whitespace-nowrap transition-colors flex items-center gap-2 ${
-                active
-                  ? "bg-slate-900 text-white shadow-sm"
-                  : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-50"
-              }`}
-            >
-              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: z.color }} />
-              <span>{z.name}</span>
-              <span className={active ? "text-slate-300" : "text-slate-400"}>({count})</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Status Summary Bar */}
-      <div className="flex flex-wrap gap-3 mb-5 text-xs font-semibold">
-        {(["AVAILABLE", "OCCUPIED", "BILLED", "BLOCKED"] as TableStatus[]).map((st) => (
-          <div key={st} className="flex items-center gap-1.5 bg-white px-3 py-1.5 rounded-full border border-slate-200">
-            <span className={`w-2.5 h-2.5 rounded-full ${STATUS_STYLE[st].dot}`} />
-            <span className="text-slate-700">{STATUS_STYLE[st].label}:</span>
-            <span className="font-bold text-slate-900">{counts[st]}</span>
-          </div>
-        ))}
-      </div>
-
-      {/* Tables Grid */}
-      {visibleTables.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-500">
-          No tables in this zone yet.
-        </div>
-      ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-          {visibleTables.map((table) => {
-            const st = STATUS_STYLE[table.status];
-            const zone = zoneById[table.zoneId];
-            const runningOrder = orders.find(
-              (o) => o.tableId === table.id && (o.status === "OPEN" || o.status === "BILLED")
-            );
-            const runningTotal = runningOrder ? calcTotals(runningOrder, settings.gstPercent).total : 0;
-
+      {/* Controls Bar: Zone Tabs + Status Filter Pills */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-6">
+        {/* Zone Filter Tabs */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar bg-white/90 dark:bg-[#181a20] p-1.5 rounded-2xl border border-zinc-200/80 dark:border-white/10 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setSelectedZone("ALL")}
+            className={`px-3.5 py-2 rounded-xl text-[13px] font-bold whitespace-nowrap transition-all ${
+              selectedZone === "ALL"
+                ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100/80 dark:hover:bg-white/5"
+            }`}
+          >
+            All Zones <span className="opacity-60">({tables.length})</span>
+          </button>
+          {zones.map((z) => {
+            const count = tables.filter((t) => t.zoneId === z.id).length;
+            const active = selectedZone === z.id;
             return (
               <button
-                key={table.id}
+                key={z.id}
                 type="button"
-                disabled={table.status === "BLOCKED"}
-                onClick={() => handleTableClick(table.id)}
-                className={`text-left p-4 rounded-2xl border-2 shadow-xs transition-all flex flex-col justify-between min-h-[128px] ${st.card} ${
-                  table.status === "BLOCKED" ? "cursor-not-allowed" : "active:scale-[0.98]"
+                onClick={() => setSelectedZone(z.id)}
+                className={`px-3.5 py-2 rounded-xl text-[13px] font-bold whitespace-nowrap transition-all flex items-center gap-2 ${
+                  active
+                    ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 shadow-xs"
+                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100/80 dark:hover:bg-white/5"
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <span className="text-xl font-extrabold text-slate-900">{table.name}</span>
-                  {zone && (
+                <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: z.color }} />
+                <span>{z.name}</span>
+                <span className="opacity-60">({count})</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Clickable Status Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+          {(["AVAILABLE", "OCCUPIED", "BILLED", "BLOCKED"] as TableStatus[]).map((st) => {
+            const isSelected = statusFilter === st;
+            return (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(isSelected ? "ALL" : st)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full border transition-all ${
+                  isSelected
+                    ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 border-zinc-900 dark:border-white shadow-xs"
+                    : "bg-white dark:bg-[#181a20] text-zinc-600 dark:text-zinc-300 border-zinc-200/90 dark:border-white/10 hover:border-zinc-300 dark:hover:border-white/20"
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${STATUS_STYLE[st].dot}`} />
+                <span>{STATUS_STYLE[st].label}</span>
+                <span className="font-extrabold tabular-nums">{counts[st]}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Zone-Grouped Floor Plan Sections */}
+      {groupedZones.length === 0 ? (
+        <div className="pos-card rounded-3xl p-12 text-center text-zinc-500 dark:text-zinc-400">
+          <div className="text-base font-bold text-zinc-800 dark:text-zinc-200">No tables match this filter</div>
+          <p className="text-xs mt-1">Try switching the zone or clearing the status filter.</p>
+        </div>
+      ) : (
+        <div className="space-y-7">
+          {groupedZones.map(({ zone, items }) => {
+            const busyInZone = items.filter((t) => t.status === "OCCUPIED" || t.status === "BILLED").length;
+            return (
+              <section key={zone.id}>
+                <div className="flex items-center justify-between gap-3 mb-3.5">
+                  <div className="flex items-center gap-2.5">
                     <span
-                      className="text-[10px] font-bold px-2 py-0.5 rounded-full text-white"
+                      className="w-1.5 h-6 rounded-full"
                       style={{ backgroundColor: zone.color }}
-                    >
-                      {zone.name}
+                    />
+                    <h2 className="text-base font-extrabold tracking-tight text-zinc-900 dark:text-white">
+                      {zone.name} Dining
+                    </h2>
+                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-zinc-200/70 dark:bg-white/10 text-zinc-600 dark:text-zinc-300 tabular-nums">
+                      {busyInZone}/{items.length} busy
                     </span>
-                  )}
+                  </div>
                 </div>
 
-                <div className="mt-3">
-                  <div className="text-xs text-slate-500 mb-1.5 flex items-center justify-between">
-                    <span className="flex items-center gap-1">
-                      <UsersIcon size={13} />
-                      <span>{table.seats}</span>
-                    </span>
-                    {runningOrder && runningTotal > 0 && (
-                      <span className="font-extrabold text-slate-900">₹{runningTotal}</span>
-                    )}
-                  </div>
-                  <span className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full ${st.badge}`}>
-                    {st.label}
-                  </span>
-                  {table.status === "BLOCKED" && table.blockedReason && (
-                    <div className="text-[11px] text-slate-500 mt-1 truncate">{table.blockedReason}</div>
-                  )}
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3.5">
+                  {items.map((table) => renderTableCard(table))}
                 </div>
-              </button>
+              </section>
             );
           })}
         </div>
@@ -271,7 +447,7 @@ export default function TablesPage() {
       {/* Swiggy / Zomato Order ID Modal */}
       {onlineModal && (
         <div
-          className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4"
           onClick={() => setOnlineModal(null)}
         >
           <form
@@ -281,23 +457,23 @@ export default function TablesPage() {
               setOnlineModal(null);
             }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-2xl space-y-4"
+            className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-3xl p-6 shadow-2xl border border-zinc-200/80 dark:border-white/10 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-extrabold text-slate-900">
+              <h2 className="text-lg font-extrabold text-zinc-900 dark:text-white">
                 New {onlineModal === "SWIGGY" ? "Swiggy" : "Zomato"} Order
               </h2>
               <button
                 type="button"
                 onClick={() => setOnlineModal(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"
+                className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 flex items-center justify-center text-zinc-600 dark:text-zinc-300 transition-colors"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />
               </button>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1.5">
                 {onlineModal === "SWIGGY" ? "Swiggy" : "Zomato"} Order ID (optional)
               </label>
               <input
@@ -306,20 +482,20 @@ export default function TablesPage() {
                 value={externalId}
                 onChange={(e) => setExternalId(e.target.value)}
                 placeholder="e.g. 4829"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-red-600"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-zinc-900 border border-zinc-300 dark:border-white/15 text-sm text-zinc-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-600 transition-all"
               />
             </div>
-            <div className="flex justify-end gap-2">
+            <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => setOnlineModal(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-700"
+                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-sm font-bold text-zinc-700 dark:text-zinc-200 transition-colors"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className={`px-4 py-2 rounded-xl text-white text-sm font-bold ${
+                className={`px-4 py-2 rounded-xl text-white text-sm font-bold shadow-xs transition-all active:scale-[0.98] ${
                   onlineModal === "SWIGGY" ? "bg-orange-500 hover:bg-orange-600" : "bg-red-600 hover:bg-red-700"
                 }`}
               >

@@ -365,13 +365,24 @@ export async function fetchAllFromSupabase(
   const maxKotNum = kots.reduce((m, k) => Math.max(m, k.kotNumber), 0);
   const maxBillNum = bills.reduce((m, b) => Math.max(m, b.billNumber), 1000);
 
+  const zones = zoneRows.map(fromZoneRow);
+  const zoneOrder = new Map(zones.map((z, idx) => [z.id, idx]));
+  const tables = (tablesRes.data ?? [])
+    .map(fromTableRow)
+    .sort((a, b) => {
+      const za = zoneOrder.get(a.zoneId) ?? 999;
+      const zb = zoneOrder.get(b.zoneId) ?? 999;
+      if (za !== zb) return za - zb;
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+    });
+
   return {
     isEmptyDb: false,
     data: {
       settings: settingsRes.data ? fromSettingsRow(settingsRes.data) : seedFallback.settings,
       staff: staffRows.map(fromStaffRow),
-      zones: zoneRows.map(fromZoneRow),
-      tables: (tablesRes.data ?? []).map(fromTableRow),
+      zones,
+      tables,
       categories: (categoriesRes.data ?? []).map(fromCategoryRow),
       menu,
       inventory: (inventoryRes.data ?? []).map(fromInventoryRow),

@@ -5,6 +5,7 @@ import { Suspense, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { DishImage } from "@/components/DishImage";
 import {
+  AlertTriangleIcon,
   ArrowLeftIcon,
   CheckIcon,
   CloseIcon,
@@ -49,6 +50,8 @@ function OrderPageInner() {
     orders,
     categories,
     menu,
+    inventory,
+    recipes,
     settings,
     currentStaff,
     addItemToOrder,
@@ -64,22 +67,22 @@ function OrderPageInner() {
   const [selectedCat, setSelectedCat] = useState("ALL");
   const [search, setSearch] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; kind: "ok" | "error" } | null>(null);
   const [showBillModal, setShowBillModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("UPI");
   const [settledBill, setSettledBill] = useState<Bill | null>(null);
 
   const order = orders.find((o) => o.id === params.id);
 
-  function flash(msg: string) {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3000);
+  function flash(text: string, kind: "ok" | "error" = "ok") {
+    setToast({ text, kind });
+    setTimeout(() => setToast(null), kind === "error" ? 5000 : 3000);
   }
 
   if (!order) {
     return (
       <AppShell requiredPerm="TAKE_ORDER">
-        <div className="max-w-md mx-auto mt-12 bg-white rounded-2xl p-6 border border-slate-200 text-center">
+        <div className="max-w-md mx-auto mt-12 bg-white dark:bg-[#181a20] rounded-2xl p-6 border border-slate-200 text-center">
           <h2 className="text-lg font-bold text-slate-900">Order not found</h2>
           <p className="text-sm text-slate-500 mt-1">This order may have been closed or cancelled.</p>
           <button
@@ -97,6 +100,31 @@ function OrderPageInner() {
   const canBill = can(currentStaff?.role, "BILLING");
   const totals = calcTotals(order, settings.gstPercent);
   const pendingKotCount = order.items.reduce((sum, i) => sum + Math.max(0, i.qty - i.kotSentQty), 0);
+
+  // Track ingredients already claimed by unsent items in this order
+  const pendingUsage: Record<string, number> = {};
+  for (const oi of order.items) {
+    const delta = Math.max(0, oi.qty - oi.kotSentQty);
+    if (delta <= 0) continue;
+    for (const line of recipes[oi.menuItemId] ?? []) {
+      pendingUsage[line.inventoryItemId] =
+        (pendingUsage[line.inventoryItemId] ?? 0) + line.qtyPerDish * delta;
+    }
+  }
+
+  function missingIngredientFor(menuItemId: string): string | null {
+    const recipe = recipes[menuItemId] ?? [];
+    for (const line of recipe) {
+      const inv = inventory.find((x) => x.id === line.inventoryItemId);
+      if (!inv) continue;
+      const alreadyClaimed = pendingUsage[inv.id] ?? 0;
+      const remaining = inv.currentStock - alreadyClaimed;
+      if (remaining + 1e-9 < line.qtyPerDish) {
+        return inv.name;
+      }
+    }
+    return null;
+  }
 
   const filteredMenu = menu.filter((m) => {
     const matchCat = selectedCat === "ALL" || m.categoryId === selectedCat;
@@ -116,16 +144,16 @@ function OrderPageInner() {
     if (!order) return;
     const res = sendKot(order.id);
     if (res.ok && res.ticket) {
-      flash(`KOT #${res.ticket.kotNumber} sent to kitchen`);
+      flash(`KOT #${res.ticket.kotNumber} sent to kitchen`, "ok");
     } else {
-      flash(res.error ?? "Nothing new to send");
+      flash(res.error ?? "Nothing new to send", "error");
     }
   }
 
   function openBilling() {
     if (!order) return;
     if (order.items.length === 0) {
-      flash("Add items before generating a bill");
+      flash("Add items before generating a bill", "error");
       return;
     }
     markOrderBilled(order.id);
@@ -135,7 +163,14 @@ function OrderPageInner() {
   function handleSettle() {
     if (!order) return;
     // Auto-send any unsent items to KOT before settling if needed
-    if (pendingKotCount > 0) sendKot(order.id);
+    if (pendingKotCount > 0) {
+      const kotRes = sendKot(order.id);
+      if (!kotRes.ok) {
+        setShowBillModal(false);
+        flash(kotRes.error ?? "Insufficient stock for pending KOT items", "error");
+        return;
+      }
+    }
     const res = settleOrder(order.id, paymentMethod);
     if (res.ok && res.bill) {
       setSettledBill(res.bill);
@@ -195,60 +230,70 @@ function OrderPageInner() {
   return (
     <AppShell requiredPerm="TAKE_ORDER">
       {/* Top Order Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={handleBack}
-            className="w-10 h-10 rounded-xl bg-white border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-700"
+            className="w-10 h-10 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200/90 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-white/10 active:scale-[0.97] flex items-center justify-center text-zinc-700 dark:text-zinc-200 shadow-2xs transition-all"
             aria-label="Back to tables"
           >
             <ArrowLeftIcon size={18} />
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-xl font-extrabold text-slate-900">{orderTitle}</h1>
-              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700">
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">{orderTitle}</h1>
+              <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-zinc-200/80 dark:bg-white/15 text-zinc-700 dark:text-zinc-200 tabular-nums">
                 Order #{order.orderNumber}
               </span>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
               {CHANNEL_LABEL[order.channel]} · Taken by {order.staffName}
             </p>
           </div>
         </div>
 
         {toast && (
-          <div className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold flex items-center gap-1.5 shadow-md">
-            <CheckIcon size={14} />
-            <span>{toast}</span>
+          <div
+            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-lg ${
+              toast.kind === "error"
+                ? "bg-red-600 text-white"
+                : "bg-zinc-900 dark:bg-emerald-600 text-white"
+            }`}
+          >
+            {toast.kind === "error" ? (
+              <AlertTriangleIcon size={15} className="shrink-0" />
+            ) : (
+              <CheckIcon size={14} className="text-emerald-300 shrink-0" />
+            )}
+            <span>{toast.text}</span>
           </div>
         )}
       </div>
 
       {/* Main 2-Column POS Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left: Menu Picker */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-3">
+        <div className="lg:col-span-7 xl:col-span-8 space-y-3.5">
           {/* Search + Veg Toggle */}
           <div className="flex gap-2">
             <div className="relative flex-1">
-              <SearchIcon size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              <SearchIcon size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search dishes..."
-                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:border-red-600"
+                className="w-full pl-10 pr-3.5 py-2.5 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200/90 dark:border-white/10 text-sm text-zinc-900 dark:text-zinc-50 placeholder:text-zinc-400 shadow-2xs focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-600 transition-all"
               />
             </div>
             <button
               type="button"
               onClick={() => setVegOnly((v) => !v)}
-              className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 ${
+              className={`px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 shrink-0 shadow-2xs transition-all ${
                 vegOnly
-                  ? "bg-emerald-50 border-emerald-500 text-emerald-800"
-                  : "bg-white border-slate-200 text-slate-700"
+                  ? "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-500 text-emerald-800 dark:text-emerald-300"
+                  : "bg-white dark:bg-[#181a20] border-zinc-200/90 dark:border-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-white/10"
               }`}
             >
               <VegBadge isVeg />
@@ -257,12 +302,14 @@ function OrderPageInner() {
           </div>
 
           {/* Category Tabs */}
-          <div className="flex gap-1.5 overflow-x-auto pb-1">
+          <div className="flex gap-1.5 overflow-x-auto no-scrollbar bg-white/80 dark:bg-[#181a20] p-1.5 rounded-2xl border border-zinc-200/80 dark:border-white/10 shadow-2xs">
             <button
               type="button"
               onClick={() => setSelectedCat("ALL")}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap ${
-                selectedCat === "ALL" ? "bg-red-700 text-white" : "bg-white border border-slate-200 text-slate-700"
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                selectedCat === "ALL"
+                  ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 shadow-xs"
+                  : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100/80 dark:hover:bg-white/5"
               }`}
             >
               All Items
@@ -272,8 +319,10 @@ function OrderPageInner() {
                 key={c.id}
                 type="button"
                 onClick={() => setSelectedCat(c.id)}
-                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap ${
-                  selectedCat === c.id ? "bg-slate-900 text-white" : "bg-white border border-slate-200 text-slate-700"
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+                  selectedCat === c.id
+                    ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 shadow-xs"
+                    : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-zinc-100/80 dark:hover:bg-white/5"
                 }`}
               >
                 {c.name}
@@ -282,45 +331,56 @@ function OrderPageInner() {
           </div>
 
           {/* Dish Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
             {filteredMenu.map((item) => {
               const inCart = order.items.find((i) => i.menuItemId === item.id);
+              const missingIng = missingIngredientFor(item.id);
+              const isOutOfStock = !item.available || Boolean(missingIng);
               return (
                 <button
                   key={item.id}
                   type="button"
-                  disabled={!item.available || order.status === "PAID"}
+                  disabled={isOutOfStock || order.status === "PAID"}
                   onClick={() => addItemToOrder(order.id, item)}
-                  className={`text-left rounded-2xl border bg-white overflow-hidden transition-all flex flex-col justify-between shadow-xs ${
-                    !item.available
-                      ? "opacity-45 border-slate-200 cursor-not-allowed"
+                  className={`group text-left rounded-2xl border bg-white dark:bg-[#181a20] overflow-hidden pos-card-hover flex flex-col justify-between shadow-[0_1px_2px_rgba(24,24,27,0.04)] ${
+                    isOutOfStock
+                      ? "opacity-50 border-zinc-200 dark:border-white/10 cursor-not-allowed"
                       : inCart
-                        ? "border-red-500 ring-2 ring-red-500/25 active:scale-[0.98]"
-                        : "border-slate-200 hover:border-slate-400 active:scale-[0.98]"
+                        ? "border-red-500 ring-2 ring-red-500/20 active:scale-[0.98]"
+                        : "border-zinc-200/90 dark:border-white/10 hover:border-zinc-300 active:scale-[0.98]"
                   }`}
                 >
-                  <div className="relative w-full">
-                    <DishImage src={item.imageUrl} alt={item.name} className="h-28 w-full" />
-                    <span className="absolute top-2 right-2 bg-white/95 p-1 rounded-md shadow-xs">
+                  <div className="relative w-full overflow-hidden">
+                    <DishImage
+                      src={item.imageUrl}
+                      alt={item.name}
+                      className="h-28 w-full group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                    <span className="absolute top-2 right-2 bg-white/95 backdrop-blur-xs p-1 rounded-lg shadow-xs">
                       <VegBadge isVeg={item.isVeg} />
                     </span>
                     {inCart && (
-                      <span className="absolute top-2 left-2 text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-red-700 text-white shadow-sm">
+                      <span className="absolute top-2 left-2 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-red-600 text-white shadow-sm tabular-nums">
                         {inCart.qty} in cart
                       </span>
                     )}
-                    {!item.available && (
-                      <span className="absolute inset-0 bg-slate-900/45 flex items-center justify-center text-xs font-extrabold text-white">
-                        Out of Stock
+                    {isOutOfStock && (
+                      <span className="absolute inset-0 bg-zinc-950/60 backdrop-blur-[1px] flex flex-col items-center justify-center px-2 text-center text-white">
+                        <span className="text-xs font-extrabold">Out of Stock</span>
+                        {missingIng && (
+                          <span className="text-[10px] font-semibold text-amber-200 mt-0.5 line-clamp-1">
+                            No {missingIng}
+                          </span>
+                        )}
                       </span>
                     )}
                   </div>
-                  <div className="p-3 flex flex-col justify-between flex-1">
-                    <div className="font-bold text-sm text-slate-900 leading-snug line-clamp-2">{item.name}</div>
-                    <div className="flex items-center justify-between mt-2">
-                      <span className="font-extrabold text-sm text-slate-900">₹{item.price}</span>
-                      {item.available && (
-                        <span className="text-xs font-bold text-red-700 flex items-center gap-0.5">
+                  <div className="p-3.5 flex flex-col justify-between flex-1">
+                    <div className="font-bold text-sm text-zinc-900 dark:text-zinc-50 leading-snug line-clamp-2">{item.name}</div>
+                    <div className="flex items-center justify-between mt-2.5">
+                      <span className="font-extrabold text-[15px] text-zinc-900 dark:text-zinc-50 tabular-nums">₹{item.price}</span>
+                      {!isOutOfStock && (
+                        <span className="text-xs font-bold text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-500/15 group-hover:bg-red-100 dark:group-hover:bg-red-500/25 px-2 py-0.5 rounded-lg flex items-center gap-0.5 transition-colors">
                           <PlusIcon size={13} /> Add
                         </span>
                       )}
@@ -333,40 +393,40 @@ function OrderPageInner() {
         </div>
 
         {/* Right: Order Cart & Actions */}
-        <div className="lg:col-span-5 xl:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden lg:sticky lg:top-20">
-          <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between">
-            <div className="font-bold text-sm">Current Order</div>
-            <div className="text-xs text-slate-300">
+        <div className="lg:col-span-5 xl:col-span-4 pos-card rounded-3xl overflow-hidden lg:sticky lg:top-20">
+          <div className="px-5 py-3.5 bg-zinc-900 text-white flex items-center justify-between">
+            <div className="font-extrabold text-sm tracking-tight">Current Order</div>
+            <div className="text-xs font-semibold text-zinc-300 bg-white/10 px-2.5 py-0.5 rounded-full tabular-nums">
               {order.items.reduce((s, i) => s + i.qty, 0)} items
             </div>
           </div>
 
           {/* Cart Items */}
-          <div className="divide-y divide-slate-100 max-h-[380px] overflow-y-auto">
+          <div className="divide-y divide-zinc-100 dark:divide-white/10 max-h-[380px] overflow-y-auto">
             {order.items.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-400">
+              <div className="p-10 text-center text-sm text-zinc-400 font-medium">
                 Tap dishes on the left to add them to this order.
               </div>
             ) : (
               order.items.map((item) => {
                 const pending = item.qty - item.kotSentQty;
                 return (
-                  <div key={item.id} className="p-3.5 space-y-2">
+                  <div key={item.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <VegBadge isVeg={item.isVeg} />
-                          <span className="font-bold text-sm text-slate-900 truncate">{item.name}</span>
+                          <span className="font-bold text-sm text-zinc-900 dark:text-zinc-50 truncate">{item.name}</span>
                         </div>
-                        <div className="flex items-center gap-2 mt-0.5 text-[11px]">
-                          <span className="text-slate-500">₹{item.price} each</span>
+                        <div className="flex items-center gap-1.5 mt-1 text-[11px]">
+                          <span className="text-zinc-500 dark:text-zinc-400 tabular-nums">₹{item.price} each</span>
                           {item.kotSentQty > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
+                            <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 font-bold tabular-nums">
                               KOT sent: {item.kotSentQty}
                             </span>
                           )}
                           {pending > 0 && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 font-semibold">
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200/70 font-bold tabular-nums">
                               New: +{pending}
                             </span>
                           )}
@@ -374,26 +434,28 @@ function OrderPageInner() {
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <div className="flex items-center border border-slate-200 rounded-lg overflow-hidden">
+                        <div className="flex items-center border border-zinc-200 dark:border-white/10 rounded-xl overflow-hidden bg-white dark:bg-[#181a20] shadow-2xs">
                           <button
                             type="button"
                             onClick={() => updateOrderItemQty(order.id, item.id, -1)}
-                            className="w-7 h-7 flex items-center justify-center bg-slate-50 hover:bg-slate-200 text-slate-700"
+                            className="w-7 h-7 flex items-center justify-center bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
                             aria-label="Decrease quantity"
                           >
                             <MinusIcon size={13} />
                           </button>
-                          <span className="w-7 text-center text-xs font-extrabold text-slate-900">{item.qty}</span>
+                          <span className="w-7 text-center text-xs font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">
+                            {item.qty}
+                          </span>
                           <button
                             type="button"
                             onClick={() => updateOrderItemQty(order.id, item.id, 1)}
-                            className="w-7 h-7 flex items-center justify-center bg-slate-50 hover:bg-slate-200 text-slate-700"
+                            className="w-7 h-7 flex items-center justify-center bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
                             aria-label="Increase quantity"
                           >
                             <PlusIcon size={13} />
                           </button>
                         </div>
-                        <div className="w-14 text-right font-bold text-sm text-slate-900">
+                        <div className="w-14 text-right font-extrabold text-sm text-zinc-900 dark:text-zinc-50 tabular-nums">
                           ₹{item.price * item.qty}
                         </div>
                       </div>
@@ -404,7 +466,7 @@ function OrderPageInner() {
                       value={item.note ?? ""}
                       onChange={(e) => updateOrderItemNote(order.id, item.id, e.target.value)}
                       placeholder="Kitchen note (e.g. less spicy, no onion)"
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-700 focus:outline-none focus:border-red-500"
+                      className="w-full px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10 text-xs text-zinc-700 dark:text-zinc-200 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-red-500 transition-colors"
                     />
                   </div>
                 );
@@ -413,24 +475,24 @@ function OrderPageInner() {
           </div>
 
           {/* Totals Summary */}
-          <div className="border-t border-slate-200 p-4 bg-slate-50 space-y-1.5 text-xs">
-            <div className="flex justify-between text-slate-600">
+          <div className="border-t border-zinc-200/80 dark:border-white/10 p-4 bg-zinc-50/90 dark:bg-[#14161b] space-y-1.5 text-xs">
+            <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
               <span>Subtotal</span>
-              <span className="font-semibold">₹{totals.subtotal}</span>
+              <span className="font-semibold tabular-nums">₹{totals.subtotal}</span>
             </div>
             {totals.discountAmount > 0 && (
-              <div className="flex justify-between text-emerald-700">
+              <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
                 <span>Discount ({order.discountPercent}%)</span>
-                <span className="font-semibold">-₹{totals.discountAmount}</span>
+                <span className="font-semibold tabular-nums">-₹{totals.discountAmount}</span>
               </div>
             )}
-            <div className="flex justify-between text-slate-600">
+            <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
               <span>CGST ({settings.gstPercent / 2}%) + SGST ({settings.gstPercent / 2}%)</span>
-              <span className="font-semibold">₹{(totals.cgst + totals.sgst).toFixed(2)}</span>
+              <span className="font-semibold tabular-nums">₹{(totals.cgst + totals.sgst).toFixed(2)}</span>
             </div>
-            <div className="flex justify-between text-base font-extrabold text-slate-900 pt-1.5 border-t border-slate-200">
+            <div className="flex justify-between text-base font-extrabold text-zinc-900 dark:text-zinc-50 pt-2 border-t border-zinc-200/80 dark:border-white/10">
               <span>Grand Total</span>
-              <span>₹{totals.total}</span>
+              <span className="tabular-nums">₹{totals.total}</span>
             </div>
 
             {/* Action Buttons */}
@@ -439,7 +501,7 @@ function OrderPageInner() {
                 type="button"
                 disabled={pendingKotCount === 0}
                 onClick={handleSendKot}
-                className="w-full py-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2"
+                className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-[0.99] disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all"
               >
                 <SendIcon size={16} />
                 <span>
@@ -452,7 +514,7 @@ function OrderPageInner() {
                   type="button"
                   disabled={order.items.length === 0}
                   onClick={openBilling}
-                  className="w-full py-3 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2"
+                  className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.99] disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all tabular-nums"
                 >
                   <ReceiptIcon size={16} />
                   <span>Generate Bill &amp; Pay (₹{totals.total})</span>
@@ -465,14 +527,14 @@ function OrderPageInner() {
 
       {/* Bill & Payment Modal */}
       {showBillModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl overflow-hidden">
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden">
+            <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between">
               <div>
-                <h2 className="text-lg font-extrabold">
+                <h2 className="text-lg font-extrabold tracking-tight">
                   {settledBill ? `Bill #${settledBill.billNumber} Paid` : `Bill — ${orderTitle}`}
                 </h2>
-                <p className="text-xs text-slate-300">{settings.name}</p>
+                <p className="text-xs text-zinc-300">{settings.name}</p>
               </div>
               <button
                 type="button"
@@ -480,7 +542,7 @@ function OrderPageInner() {
                   setShowBillModal(false);
                   if (settledBill) router.push("/tables");
                 }}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />
@@ -489,31 +551,31 @@ function OrderPageInner() {
 
             <div className="p-6 space-y-4">
               {/* Itemized List */}
-              <div className="max-h-44 overflow-y-auto divide-y divide-slate-100 text-sm">
+              <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/10 text-sm">
                 {order.items.map((item) => (
                   <div key={item.id} className="py-1.5 flex justify-between">
-                    <span className="text-slate-700">
+                    <span className="text-zinc-700 dark:text-zinc-200">
                       {item.name} × {item.qty}
                     </span>
-                    <span className="font-semibold text-slate-900">₹{item.price * item.qty}</span>
+                    <span className="font-semibold text-zinc-900 dark:text-zinc-50 tabular-nums">₹{item.price * item.qty}</span>
                   </div>
                 ))}
               </div>
 
               {/* Discount Input (only before payment) */}
               {!settledBill && (
-                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-200">
-                  <label className="text-xs font-bold text-slate-600">Discount (%)</label>
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-zinc-200 dark:border-white/10">
+                  <label className="text-xs font-bold text-zinc-600 dark:text-zinc-400">Discount (%)</label>
                   <div className="flex gap-1.5">
                     {[0, 5, 10, 15].map((pct) => (
                       <button
                         key={pct}
                         type="button"
                         onClick={() => setOrderDiscount(order.id, pct)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold ${
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors tabular-nums ${
                           order.discountPercent === pct
-                            ? "bg-slate-900 text-white"
-                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                            ? "bg-zinc-900 text-white"
+                            : "bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-white/15"
                         }`}
                       >
                         {pct}%
@@ -524,28 +586,28 @@ function OrderPageInner() {
               )}
 
               {/* Tax & Total */}
-              <div className="bg-slate-50 rounded-2xl p-4 space-y-1 text-xs border border-slate-200">
-                <div className="flex justify-between text-slate-600">
+              <div className="bg-zinc-50 dark:bg-white/5 rounded-2xl p-4 space-y-1 text-xs border border-zinc-200/80 dark:border-white/10">
+                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
                   <span>Subtotal</span>
-                  <span>₹{totals.subtotal}</span>
+                  <span className="tabular-nums">₹{totals.subtotal}</span>
                 </div>
                 {totals.discountAmount > 0 && (
-                  <div className="flex justify-between text-emerald-700">
+                  <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
                     <span>Discount ({order.discountPercent}%)</span>
-                    <span>-₹{totals.discountAmount}</span>
+                    <span className="tabular-nums">-₹{totals.discountAmount}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-slate-600">
+                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
                   <span>CGST ({settings.gstPercent / 2}%)</span>
-                  <span>₹{totals.cgst.toFixed(2)}</span>
+                  <span className="tabular-nums">₹{totals.cgst.toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between text-slate-600">
+                <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
                   <span>SGST ({settings.gstPercent / 2}%)</span>
-                  <span>₹{totals.sgst.toFixed(2)}</span>
+                  <span className="tabular-nums">₹{totals.sgst.toFixed(2)}</span>
                 </div>
-                <div className="flex justify-between text-lg font-extrabold text-slate-900 pt-2 border-t border-slate-200">
+                <div className="flex justify-between text-lg font-extrabold text-zinc-900 dark:text-zinc-50 pt-2 border-t border-zinc-200 dark:border-white/10">
                   <span>Total Payable</span>
-                  <span>₹{totals.total}</span>
+                  <span className="tabular-nums">₹{totals.total}</span>
                 </div>
               </div>
 
@@ -553,17 +615,17 @@ function OrderPageInner() {
               {!settledBill ? (
                 <>
                   <div>
-                    <div className="text-xs font-bold text-slate-600 mb-2">Payment Method</div>
+                    <div className="text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-2">Payment Method</div>
                     <div className="grid grid-cols-3 gap-2">
                       {(["UPI", "CASH", "CARD"] as PaymentMethod[]).map((m) => (
                         <button
                           key={m}
                           type="button"
                           onClick={() => setPaymentMethod(m)}
-                          className={`py-2.5 rounded-xl border-2 text-sm font-extrabold ${
+                          className={`py-2.5 rounded-xl border-2 text-sm font-extrabold transition-all ${
                             paymentMethod === m
-                              ? "border-red-700 bg-red-50 text-red-700"
-                              : "border-slate-200 bg-white text-slate-700"
+                              ? "border-red-600 bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300"
+                              : "border-zinc-200 dark:border-white/10 bg-white dark:bg-[#181a20] text-zinc-700 dark:text-zinc-200 hover:border-zinc-300"
                           }`}
                         >
                           {m}
@@ -576,7 +638,7 @@ function OrderPageInner() {
                     <button
                       type="button"
                       onClick={handlePrintBill}
-                      className="px-4 py-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-sm flex items-center gap-1.5"
+                      className="px-4 py-3 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-800 dark:text-zinc-100 font-bold text-sm flex items-center gap-1.5 transition-colors"
                     >
                       <PrinterIcon size={16} />
                       <span>Print</span>
@@ -584,7 +646,7 @@ function OrderPageInner() {
                     <button
                       type="button"
                       onClick={handleSettle}
-                      className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm flex items-center justify-center gap-1.5"
+                      className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-xs transition-all"
                     >
                       <CheckIcon size={16} />
                       <span>Mark Paid ({paymentMethod})</span>
@@ -593,7 +655,7 @@ function OrderPageInner() {
                 </>
               ) : (
                 <div className="space-y-3">
-                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2">
+                  <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
                     <CheckIcon size={16} />
                     <span>
                       Paid ₹{settledBill.total} via {settledBill.paymentMethod}. Table is now available.
@@ -603,7 +665,7 @@ function OrderPageInner() {
                     <button
                       type="button"
                       onClick={handlePrintBill}
-                      className="flex-1 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-sm flex items-center justify-center gap-1.5"
+                      className="flex-1 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <PrinterIcon size={16} />
                       <span>Print 80mm Receipt</span>
@@ -611,7 +673,7 @@ function OrderPageInner() {
                     <button
                       type="button"
                       onClick={() => router.push("/tables")}
-                      className="px-5 py-3 rounded-xl bg-red-700 hover:bg-red-800 text-white font-bold text-sm"
+                      className="px-5 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm transition-colors"
                     >
                       Done
                     </button>

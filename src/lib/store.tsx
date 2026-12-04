@@ -675,6 +675,25 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        // Block KOT if any required recipe ingredient has insufficient stock
+        const shortages: string[] = [];
+        for (const [invId, needed] of Object.entries(deductions)) {
+          const inv = data.inventory.find((x) => x.id === invId);
+          if (!inv) continue;
+          const roundedNeeded = Number(needed.toFixed(3));
+          if (inv.currentStock + 1e-9 < roundedNeeded) {
+            shortages.push(
+              `${inv.name} (need ${roundedNeeded} ${inv.unit}, left ${inv.currentStock} ${inv.unit})`
+            );
+          }
+        }
+        if (shortages.length > 0) {
+          return {
+            ok: false,
+            error: `Insufficient stock: ${shortages.join(", ")}`,
+          };
+        }
+
         setData((d) => {
           const newLogs: StockLog[] = [];
           const nextInventory = d.inventory.map((inv) => {

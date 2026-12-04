@@ -90,8 +90,8 @@ export default function AdminStaffAndSettingsPage() {
   return (
     <AppShell requiredPerm="MANAGE_STAFF">
       <div className="mb-5">
-        <h1 className="text-2xl font-extrabold text-slate-900">Staff PINs &amp; Bill Settings</h1>
-        <p className="text-sm text-slate-500">
+        <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Staff PINs &amp; Bill Settings</h1>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
           Manage staff access PINs and update the restaurant details printed on every 80mm bill.
         </p>
       </div>
@@ -102,7 +102,7 @@ export default function AdminStaffAndSettingsPage() {
           type="button"
           onClick={() => setTab("STAFF")}
           className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
-            tab === "STAFF" ? "bg-slate-900 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-700"
+            tab === "STAFF" ? "bg-zinc-900 text-white shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
           }`}
         >
           <ShieldUserIcon size={16} />
@@ -112,7 +112,7 @@ export default function AdminStaffAndSettingsPage() {
           type="button"
           onClick={() => setTab("SETTINGS")}
           className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
-            tab === "SETTINGS" ? "bg-slate-900 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-700"
+            tab === "SETTINGS" ? "bg-zinc-900 text-white shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
           }`}
         >
           <StoreIcon size={16} />
@@ -124,20 +124,20 @@ export default function AdminStaffAndSettingsPage() {
       {tab === "STAFF" && (
         <div className="space-y-5">
           {/* Add Staff Form */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-            <h2 className="text-base font-bold text-slate-900 mb-3">Add Staff Member</h2>
+          <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
+            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-50 mb-3">Add Staff Member</h2>
             <form onSubmit={handleAddStaff} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Staff name (e.g. Karthik)"
-                className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
               <select
                 value={role}
                 onChange={(e) => setRole(e.target.value as Role)}
-                className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20]"
               >
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
@@ -152,11 +152,11 @@ export default function AdminStaffAndSettingsPage() {
                 value={pin}
                 onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
                 placeholder="4-digit PIN (e.g. 6666)"
-                className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
               <button
                 type="submit"
-                className="px-4 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-bold flex items-center justify-center gap-1.5"
+                className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold flex items-center justify-center gap-1.5"
               >
                 <PlusIcon size={15} />
                 <span>Add Staff</span>
@@ -166,13 +166,13 @@ export default function AdminStaffAndSettingsPage() {
           </section>
 
           {/* Staff List */}
-          <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+          <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-bold text-slate-900">All Staff Accounts</h2>
+              <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-50">All Staff Accounts</h2>
               <button
                 type="button"
                 onClick={() => setShowPins((v) => !v)}
-                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+                className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-700 dark:text-zinc-200"
               >
                 {showPins ? "Hide PINs" : "Show PINs"}
               </button>
@@ -183,24 +183,24 @@ export default function AdminStaffAndSettingsPage() {
                 <div
                   key={s.id}
                   className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${
-                    s.active ? "bg-white border-slate-200" : "bg-slate-50 border-slate-200 opacity-65"
+                    s.active ? "bg-white dark:bg-[#181a20] border-zinc-200/80 dark:border-white/10" : "bg-zinc-50/90 dark:bg-[#14161b] border-zinc-200/80 dark:border-white/10 opacity-65"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-extrabold text-slate-900">{s.name}</div>
-                      <div className="text-xs text-slate-500 mt-0.5">{ROLE_LABEL[s.role]}</div>
+                      <div className="font-extrabold text-zinc-900 dark:text-zinc-50">{s.name}</div>
+                      <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{ROLE_LABEL[s.role]}</div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-900 text-xs font-extrabold tracking-widest">
+                    <span className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-zinc-50 text-xs font-extrabold tracking-widest">
                       {showPins ? s.pin : "••••"}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                  <div className="flex items-center gap-2 pt-2 border-t border-zinc-100">
                     <button
                       type="button"
                       onClick={() => openEdit(s)}
-                      className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-800"
+                      className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-800 dark:text-zinc-100"
                     >
                       Edit
                     </button>
@@ -209,8 +209,8 @@ export default function AdminStaffAndSettingsPage() {
                       onClick={() => toggleActive(s)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold ml-auto ${
                         s.active
-                          ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
-                          : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                          ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200"
+                          : "bg-zinc-200 dark:bg-white/15 text-zinc-700 dark:text-zinc-200 hover:bg-slate-300"
                       }`}
                     >
                       {s.active ? "Active" : "Inactive"}
@@ -228,42 +228,42 @@ export default function AdminStaffAndSettingsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <form
             onSubmit={saveSettings}
-            className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4"
+            className="lg:col-span-7 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-6 shadow-xs space-y-4"
           >
-            <h2 className="text-base font-extrabold text-slate-900">Bill Header &amp; Tax Details</h2>
+            <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50">Bill Header &amp; Tax Details</h2>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Restaurant Name</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Restaurant Name</label>
               <input
                 type="text"
                 value={restName}
                 onChange={(e) => setRestName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Address</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Address</label>
               <textarea
                 rows={2}
                 value={address}
                 onChange={(e) => setAddress(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">Phone Number</label>
+                <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Phone Number</label>
                 <input
                   type="text"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">GST % (Split CGST + SGST)</label>
+                <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">GST % (Split CGST + SGST)</label>
                 <input
                   type="number"
                   min={0}
@@ -271,30 +271,30 @@ export default function AdminStaffAndSettingsPage() {
                   step="0.5"
                   value={gstPercent}
                   onChange={(e) => setGstPercent(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
                 />
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">GSTIN</label>
+                <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">GSTIN</label>
                 <input
                   type="text"
                   value={gstin}
                   onChange={(e) => setGstin(e.target.value)}
                   placeholder="33XXXXX0000X1Z5"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">FSSAI License No.</label>
+                <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">FSSAI License No.</label>
                 <input
                   type="text"
                   value={fssai}
                   onChange={(e) => setFssai(e.target.value)}
                   placeholder="124XXXXXXXXXXX"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
                 />
               </div>
             </div>
@@ -302,12 +302,12 @@ export default function AdminStaffAndSettingsPage() {
             <div className="flex items-center gap-3 pt-2">
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-bold"
+                className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold"
               >
                 Save Bill Settings
               </button>
               {savedNotice && (
-                <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
+                <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                   <CheckIcon size={14} /> Saved!
                 </span>
               )}
@@ -315,11 +315,11 @@ export default function AdminStaffAndSettingsPage() {
           </form>
 
           {/* Live 80mm Receipt Header Preview */}
-          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-3">
+          <div className="lg:col-span-5 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-6 shadow-xs">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-3">
               80mm Thermal Bill Preview
             </div>
-            <div className="max-w-[290px] mx-auto bg-slate-50 border border-dashed border-slate-300 rounded-xl p-4 font-mono text-xs text-slate-900 space-y-1">
+            <div className="max-w-[290px] mx-auto bg-zinc-50/90 dark:bg-[#14161b] border border-dashed border-zinc-300 dark:border-white/15 rounded-xl p-4 font-mono text-xs text-zinc-900 dark:text-zinc-50 space-y-1">
               <div className="text-center font-bold text-sm">{restName || "Ponnusami Restaurant"}</div>
               <div className="text-center text-[11px]">{address || "Address"}</div>
               <div className="text-center text-[11px]">Ph: {phone || "-"}</div>
@@ -350,34 +350,34 @@ export default function AdminStaffAndSettingsPage() {
 
       {/* Edit Staff Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form onSubmit={saveEdit} className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-2xl space-y-3">
+        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={saveEdit} className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="text-lg font-extrabold text-slate-900">Edit Staff</h3>
+              <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Edit Staff</h3>
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"
+                className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />
               </button>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Name</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Name</label>
               <input
                 type="text"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Role</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Role</label>
               <select
                 value={editRole}
                 onChange={(e) => setEditRole(e.target.value as Role)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20]"
               >
                 {ROLES.map((r) => (
                   <option key={r} value={r}>
@@ -387,14 +387,14 @@ export default function AdminStaffAndSettingsPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">4-Digit PIN</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">4-Digit PIN</label>
               <input
                 type="text"
                 inputMode="numeric"
                 maxLength={4}
                 value={editPin}
                 onChange={(e) => setEditPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
             {editError && <p className="text-xs font-semibold text-red-600">{editError}</p>}
@@ -402,7 +402,7 @@ export default function AdminStaffAndSettingsPage() {
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-700"
+                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-sm font-bold text-zinc-700 dark:text-zinc-200"
               >
                 Cancel
               </button>

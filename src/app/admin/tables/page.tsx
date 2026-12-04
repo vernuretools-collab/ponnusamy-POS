@@ -97,15 +97,15 @@ export default function AdminTablesPage() {
   return (
     <AppShell requiredPerm="MANAGE_TABLES">
       <div className="mb-5">
-        <h1 className="text-2xl font-extrabold text-slate-900">Zones &amp; Tables Admin</h1>
-        <p className="text-sm text-slate-500">
+        <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Zones &amp; Tables Admin</h1>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
           Manage AC, Non-AC, Garden, or custom zones — add, edit, or block tables anytime.
         </p>
       </div>
 
       {/* Zones Section */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs mb-6">
-        <h2 className="text-lg font-bold text-slate-900 mb-3">Dining Zones</h2>
+      <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs mb-6">
+        <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50 mb-3">Dining Zones</h2>
 
         <div className="flex flex-wrap gap-2 mb-4">
           {zones.map((z) => {
@@ -113,11 +113,11 @@ export default function AdminTablesPage() {
             return (
               <div
                 key={z.id}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50"
+                className="flex items-center gap-2 px-3 py-2 rounded-xl border border-zinc-200/80 dark:border-white/10 bg-zinc-50/90 dark:bg-[#14161b]"
               >
                 <span className="w-3 h-3 rounded-full" style={{ backgroundColor: z.color }} />
-                <span className="font-bold text-sm text-slate-800">{z.name}</span>
-                <span className="text-xs text-slate-500">({count} tables)</span>
+                <span className="font-bold text-sm text-zinc-800 dark:text-zinc-100">{z.name}</span>
+                <span className="text-xs text-zinc-500 dark:text-zinc-400">({count} tables)</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -152,7 +152,7 @@ export default function AdminTablesPage() {
             value={zoneName}
             onChange={(e) => setZoneName(e.target.value)}
             placeholder="New custom zone (e.g. Family Hall, Rooftop)"
-            className="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-red-600"
+            className="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm focus:outline-none focus:border-red-600"
           />
           <div className="flex items-center gap-1.5">
             {ZONE_COLORS.map((c) => (
@@ -170,7 +170,7 @@ export default function AdminTablesPage() {
           </div>
           <button
             type="submit"
-            className="px-4 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-bold"
+            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold"
           >
             + Add Custom Zone
           </button>
@@ -179,15 +179,15 @@ export default function AdminTablesPage() {
       </section>
 
       {/* Add Table Section */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs mb-6">
-        <h2 className="text-lg font-bold text-slate-900 mb-3">Add New Table</h2>
+      <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs mb-6">
+        <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50 mb-3">Add New Table</h2>
         <form onSubmit={handleAddTable} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <input
             type="text"
             value={tableName}
             onChange={(e) => setTableName(e.target.value)}
             placeholder="Table name (e.g. T17, VIP1)"
-            className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-red-600"
+            className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm focus:outline-none focus:border-red-600"
           />
           <input
             type="number"
@@ -196,12 +196,12 @@ export default function AdminTablesPage() {
             value={tableSeats}
             onChange={(e) => setTableSeats(e.target.value)}
             placeholder="Seats"
-            className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-red-600"
+            className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm focus:outline-none focus:border-red-600"
           />
           <select
             value={tableZoneId}
             onChange={(e) => setTableZoneId(e.target.value)}
-            className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white focus:outline-none focus:border-red-600"
+            className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20] focus:outline-none focus:border-red-600"
           >
             {zones.map((z) => (
               <option key={z.id} value={z.id}>
@@ -211,7 +211,7 @@ export default function AdminTablesPage() {
           </select>
           <button
             type="submit"
-            className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold"
+            className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-bold"
           >
             + Add Table
           </button>
@@ -220,15 +220,15 @@ export default function AdminTablesPage() {
       </section>
 
       {/* Manage Tables List */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+      <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <h2 className="text-lg font-bold text-slate-900">All Tables ({visibleTables.length})</h2>
+          <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">All Tables ({visibleTables.length})</h2>
           <div className="flex flex-wrap gap-1.5">
             <button
               type="button"
               onClick={() => setFilterZone("ALL")}
               className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                filterZone === "ALL" ? "bg-red-700 text-white" : "bg-slate-100 text-slate-700"
+                filterZone === "ALL" ? "bg-red-700 text-white" : "bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200"
               }`}
             >
               All
@@ -239,7 +239,7 @@ export default function AdminTablesPage() {
                 type="button"
                 onClick={() => setFilterZone(z.id)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                  filterZone === z.id ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"
+                  filterZone === z.id ? "bg-zinc-900 text-white" : "bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200"
                 }`}
               >
                 {z.name}
@@ -256,18 +256,18 @@ export default function AdminTablesPage() {
               <div
                 key={t.id}
                 className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${
-                  isBlocked ? "bg-slate-100 border-slate-300" : "bg-white border-slate-200"
+                  isBlocked ? "bg-zinc-100 dark:bg-white/10 border-zinc-300 dark:border-white/15" : "bg-white dark:bg-[#181a20] border-zinc-200/80 dark:border-white/10"
                 }`}
               >
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="text-lg font-extrabold text-slate-900">{t.name}</div>
-                    <div className="text-xs text-slate-500 flex items-center gap-1">
+                    <div className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">{t.name}</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
                       <UsersIcon size={13} />
                       <span>{t.seats} seats</span>
                     </div>
                     {isBlocked && (
-                      <div className="text-xs font-semibold text-red-700 mt-1">
+                      <div className="text-xs font-semibold text-red-700 dark:text-red-300 mt-1">
                         Blocked{t.blockedReason ? `: ${t.blockedReason}` : ""}
                       </div>
                     )}
@@ -282,11 +282,11 @@ export default function AdminTablesPage() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-100">
                   <button
                     type="button"
                     onClick={() => openEdit(t)}
-                    className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-800"
+                    className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-800 dark:text-zinc-100"
                   >
                     Edit
                   </button>
@@ -294,7 +294,7 @@ export default function AdminTablesPage() {
                     <button
                       type="button"
                       onClick={() => unblockTable(t.id)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-xs font-bold text-emerald-800"
+                      className="px-3 py-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 text-xs font-bold text-emerald-800 dark:text-emerald-300"
                     >
                       Unblock
                     </button>
@@ -306,7 +306,7 @@ export default function AdminTablesPage() {
                         setBlockingTable(t);
                         setBlockReason("");
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 disabled:opacity-40 text-xs font-bold text-amber-900"
+                      className="px-3 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 disabled:opacity-40 text-xs font-bold text-amber-900"
                     >
                       Block Table
                     </button>
@@ -317,7 +317,7 @@ export default function AdminTablesPage() {
                       const res = deleteTable(t.id);
                       if (!res.ok) setTableError(res.error ?? "Could not delete table.");
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-xs font-bold text-red-700 ml-auto"
+                    className="px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 text-xs font-bold text-red-700 dark:text-red-300 ml-auto"
                   >
                     Delete
                   </button>
@@ -330,35 +330,35 @@ export default function AdminTablesPage() {
 
       {/* Edit Table Modal */}
       {editingTable && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <form onSubmit={saveEdit} className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-2xl space-y-3">
-            <h3 className="text-lg font-extrabold text-slate-900">Edit Table {editingTable.name}</h3>
+        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <form onSubmit={saveEdit} className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-3">
+            <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Edit Table {editingTable.name}</h3>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Table Name</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Table Name</label>
               <input
                 type="text"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Seats</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Seats</label>
               <input
                 type="number"
                 min={1}
                 max={30}
                 value={editSeats}
                 onChange={(e) => setEditSeats(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-600 mb-1">Zone</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Zone</label>
               <select
                 value={editZoneId}
                 onChange={(e) => setEditZoneId(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20]"
               >
                 {zones.map((z) => (
                   <option key={z.id} value={z.id}>
@@ -372,7 +372,7 @@ export default function AdminTablesPage() {
               <button
                 type="button"
                 onClick={() => setEditingTable(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-700"
+                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-sm font-bold text-zinc-700 dark:text-zinc-200"
               >
                 Cancel
               </button>
@@ -386,22 +386,22 @@ export default function AdminTablesPage() {
 
       {/* Block Table Modal */}
       {blockingTable && (
-        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-2xl space-y-3">
-            <h3 className="text-lg font-extrabold text-slate-900">Block Table {blockingTable.name}</h3>
-            <p className="text-xs text-slate-500">Blocked tables cannot receive new orders until unblocked.</p>
+        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-3">
+            <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Block Table {blockingTable.name}</h3>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">Blocked tables cannot receive new orders until unblocked.</p>
             <input
               type="text"
               value={blockReason}
               onChange={(e) => setBlockReason(e.target.value)}
               placeholder="Reason (optional, e.g. Reserved, Cleaning)"
-              className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
             />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setBlockingTable(null)}
-                className="px-4 py-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-700"
+                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-sm font-bold text-zinc-700 dark:text-zinc-200"
               >
                 Cancel
               </button>

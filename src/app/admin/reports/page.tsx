@@ -127,8 +127,8 @@ export default function ReportsPage() {
       {/* Header + Date Filter + Export */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Sales Reports</h1>
-          <p className="text-sm text-slate-500">Revenue, GST summary, payment splits, and top-selling dishes</p>
+          <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Sales Reports</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">Revenue, GST summary, payment splits, and top-selling dishes</p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -144,7 +144,7 @@ export default function ReportsPage() {
               type="button"
               onClick={() => setRange(r.id)}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold ${
-                range === r.id ? "bg-slate-900 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-700"
+                range === r.id ? "bg-zinc-900 text-white shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
               }`}
             >
               {r.label}
@@ -154,7 +154,7 @@ export default function ReportsPage() {
             type="button"
             disabled={filteredBills.length === 0}
             onClick={exportCsv}
-            className="px-3.5 py-2 rounded-xl bg-red-700 hover:bg-red-800 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5"
           >
             <DownloadIcon size={14} />
             <span>Export CSV</span>
@@ -164,31 +164,31 @@ export default function ReportsPage() {
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">Total Revenue</div>
-          <div className="text-2xl font-black text-slate-900 mt-1">₹{totalRevenue.toLocaleString("en-IN")}</div>
+        <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs">
+          <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Total Revenue</div>
+          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1">₹{totalRevenue.toLocaleString("en-IN")}</div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">Total Bills</div>
-          <div className="text-2xl font-black text-slate-900 mt-1">{totalBills}</div>
+        <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs">
+          <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Total Bills</div>
+          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1">{totalBills}</div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">Avg. Bill Value</div>
-          <div className="text-2xl font-black text-slate-900 mt-1">₹{avgBill.toLocaleString("en-IN")}</div>
+        <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs">
+          <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Avg. Bill Value</div>
+          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1">₹{avgBill.toLocaleString("en-IN")}</div>
         </div>
-        <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
-          <div className="text-xs font-semibold text-slate-500">GST Collected (CGST + SGST)</div>
-          <div className="text-2xl font-black text-slate-900 mt-1">₹{totalGst.toFixed(2)}</div>
+        <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs">
+          <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">GST Collected (CGST + SGST)</div>
+          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1">₹{totalGst.toFixed(2)}</div>
         </div>
       </div>
 
       {filteredBills.length === 0 ? (
-        <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center max-w-xl mx-auto shadow-xs">
-          <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-slate-100 text-slate-600 flex items-center justify-center">
+        <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-10 text-center max-w-xl mx-auto shadow-xs">
+          <div className="w-12 h-12 mx-auto mb-3 rounded-2xl bg-zinc-100 dark:bg-white/10 text-zinc-600 dark:text-zinc-400 flex items-center justify-center">
             <BarChartIcon size={24} />
           </div>
-          <h2 className="text-lg font-bold text-slate-900">No Paid Bills in This Period</h2>
-          <p className="text-sm text-slate-500 mt-1">
+          <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">No Paid Bills in This Period</h2>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
             Settle a table, takeaway, Swiggy, or Zomato bill from the Table Map to see live sales charts and analytics
             here.
           </p>
@@ -197,22 +197,22 @@ export default function ReportsPage() {
         <div className="space-y-6">
           {/* Payment & Channel Breakdowns */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
-              <h2 className="text-base font-extrabold text-slate-900">Payment Method Split</h2>
+            <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs space-y-3">
+              <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50">Payment Method Split</h2>
               {(["UPI", "CASH", "CARD"] as PaymentMethod[]).map((m) => {
                 const { amount, count } = payTotals[m];
                 const pct = totalRevenue > 0 ? Math.round((amount / totalRevenue) * 100) : 0;
                 return (
                   <div key={m} className="space-y-1">
                     <div className="flex justify-between text-xs font-bold">
-                      <span className="text-slate-700">
+                      <span className="text-zinc-700 dark:text-zinc-200">
                         {m} ({count} bills)
                       </span>
-                      <span className="text-slate-900">
+                      <span className="text-zinc-900 dark:text-zinc-50">
                         ₹{amount.toLocaleString("en-IN")} ({pct}%)
                       </span>
                     </div>
-                    <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-2.5 rounded-full bg-zinc-100 dark:bg-white/10 overflow-hidden">
                       <div className={`h-full rounded-full ${PAY_BAR[m]}`} style={{ width: `${pct}%` }} />
                     </div>
                   </div>
@@ -220,22 +220,22 @@ export default function ReportsPage() {
               })}
             </section>
 
-            <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-3">
-              <h2 className="text-base font-extrabold text-slate-900">Order Channel Breakdown</h2>
+            <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs space-y-3">
+              <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50">Order Channel Breakdown</h2>
               {(["DINE_IN", "TAKEAWAY", "SWIGGY", "ZOMATO"] as OrderChannel[]).map((ch) => {
                 const { amount, count } = channelTotals[ch];
                 const pct = totalRevenue > 0 ? Math.round((amount / totalRevenue) * 100) : 0;
                 return (
                   <div key={ch} className="space-y-1">
                     <div className="flex justify-between text-xs font-bold">
-                      <span className="text-slate-700">
+                      <span className="text-zinc-700 dark:text-zinc-200">
                         {CHANNEL_LABEL[ch]} ({count} orders)
                       </span>
-                      <span className="text-slate-900">
+                      <span className="text-zinc-900 dark:text-zinc-50">
                         ₹{amount.toLocaleString("en-IN")} ({pct}%)
                       </span>
                     </div>
-                    <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-2.5 rounded-full bg-zinc-100 dark:bg-white/10 overflow-hidden">
                       <div className={`h-full rounded-full ${CHANNEL_BAR[ch]}`} style={{ width: `${pct}%` }} />
                     </div>
                   </div>
@@ -246,35 +246,35 @@ export default function ReportsPage() {
 
           {/* Top Dishes & Recent Bills */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <section className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-              <h2 className="text-base font-extrabold text-slate-900 mb-3">Top-Selling Dishes</h2>
-              <div className="divide-y divide-slate-100 text-sm">
+            <section className="lg:col-span-5 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
+              <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50 mb-3">Top-Selling Dishes</h2>
+              <div className="divide-y divide-zinc-100 dark:divide-white/10 text-sm">
                 {topDishes.map((d, idx) => (
                   <div key={d.name} className="py-2 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="w-6 h-6 rounded-lg bg-slate-100 text-slate-700 text-xs font-extrabold flex items-center justify-center shrink-0">
+                      <span className="w-6 h-6 rounded-lg bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 text-xs font-extrabold flex items-center justify-center shrink-0">
                         {idx + 1}
                       </span>
-                      <span className="font-semibold text-slate-900 truncate">{d.name}</span>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-50 truncate">{d.name}</span>
                     </div>
                     <div className="text-right shrink-0">
-                      <span className="text-xs font-bold text-slate-500 mr-2">{d.qty} sold</span>
-                      <span className="font-extrabold text-slate-900">₹{d.revenue.toLocaleString("en-IN")}</span>
+                      <span className="text-xs font-bold text-zinc-500 dark:text-zinc-400 mr-2">{d.qty} sold</span>
+                      <span className="font-extrabold text-zinc-900 dark:text-zinc-50">₹{d.revenue.toLocaleString("en-IN")}</span>
                     </div>
                   </div>
                 ))}
               </div>
             </section>
 
-            <section className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
-              <h2 className="text-base font-extrabold text-slate-900 mb-3 flex items-center gap-2">
+            <section className="lg:col-span-7 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
+              <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50 mb-3 flex items-center gap-2">
                 <ReceiptIcon size={16} />
                 <span>Bill History ({filteredBills.length})</span>
               </h2>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-slate-200 text-slate-500">
+                    <tr className="border-b border-zinc-200/80 dark:border-white/10 text-zinc-500 dark:text-zinc-400">
                       <th className="py-2 pr-3 font-bold">Bill #</th>
                       <th className="py-2 pr-3 font-bold">Source</th>
                       <th className="py-2 pr-3 font-bold">Payment</th>
@@ -282,24 +282,24 @@ export default function ReportsPage() {
                       <th className="py-2 text-right font-bold">Total</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-zinc-100 dark:divide-white/10">
                     {filteredBills.map((b) => (
                       <tr key={b.id}>
-                        <td className="py-2.5 pr-3 font-extrabold text-slate-900">#{b.billNumber}</td>
-                        <td className="py-2.5 pr-3 text-slate-700">
+                        <td className="py-2.5 pr-3 font-extrabold text-zinc-900 dark:text-zinc-50">#{b.billNumber}</td>
+                        <td className="py-2.5 pr-3 text-zinc-700 dark:text-zinc-200">
                           {b.channel === "DINE_IN"
                             ? `Table ${b.tableName}`
                             : `${CHANNEL_LABEL[b.channel]}${b.externalOrderId ? ` #${b.externalOrderId}` : ""}`}
                         </td>
                         <td className="py-2.5 pr-3">
-                          <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
+                          <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 font-bold">
                             {b.paymentMethod}
                           </span>
                         </td>
-                        <td className="py-2.5 pr-3 text-slate-500">
+                        <td className="py-2.5 pr-3 text-zinc-500 dark:text-zinc-400">
                           {new Date(b.paidAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
                         </td>
-                        <td className="py-2.5 text-right font-extrabold text-slate-900">₹{b.total}</td>
+                        <td className="py-2.5 text-right font-extrabold text-zinc-900 dark:text-zinc-50">₹{b.total}</td>
                       </tr>
                     ))}
                   </tbody>

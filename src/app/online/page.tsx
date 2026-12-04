@@ -8,9 +8,9 @@ import { calcTotals, useStore } from "@/lib/store";
 import type { KotStatus, KotTicket, Order } from "@/lib/types";
 
 const KOT_BADGE: Record<KotStatus, string> = {
-  NEW: "bg-red-100 text-red-800",
-  PREPARING: "bg-amber-100 text-amber-800",
-  READY: "bg-emerald-100 text-emerald-800",
+  NEW: "bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300",
+  PREPARING: "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300",
+  READY: "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300",
   SERVED: "bg-slate-200 text-slate-700",
 };
 
@@ -112,16 +112,18 @@ export default function OnlineOrdersPage() {
 
   return (
     <AppShell requiredPerm="ONLINE_ORDER">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900">Online Orders (Swiggy & Zomato)</h1>
-          <p className="text-sm text-slate-500">
+          <h1 className="text-2xl sm:text-[26px] font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">
+            Online Orders (Swiggy &amp; Zomato)
+          </h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
             Auto-imported orders via UrbanPiper webhook + instant Kitchen KOT sync
           </p>
         </div>
         <Link
           href="/kitchen"
-          className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold flex items-center gap-2"
+          className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
         >
           <ChefHatIcon size={16} />
           <span>Open Kitchen KOT</span>
@@ -129,52 +131,52 @@ export default function OnlineOrdersPage() {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-5">
-        <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
-          <div className="text-xs font-semibold text-slate-500">Active Online</div>
-          <div className="text-2xl font-black text-slate-900 mt-1">{activeOrders.length}</div>
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5 mb-6">
+        <div className="pos-card rounded-2xl p-4">
+          <div className="text-xs font-bold text-zinc-500 dark:text-zinc-400">Active Online</div>
+          <div className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50 mt-1 tabular-nums">{activeOrders.length}</div>
         </div>
-        <div className="bg-orange-50 rounded-2xl p-4 border border-orange-200 shadow-sm">
-          <div className="text-xs font-semibold text-orange-700">Swiggy Active</div>
-          <div className="text-2xl font-black text-orange-800 mt-1">{swiggyActiveCount}</div>
+        <div className="bg-gradient-to-b from-orange-50/80 to-white dark:from-orange-500/15 dark:to-[#181a20] rounded-2xl p-4 border border-orange-200/80 dark:border-orange-500/30 shadow-2xs">
+          <div className="text-xs font-bold text-orange-700 dark:text-orange-300">Swiggy Active</div>
+          <div className="text-2xl font-extrabold text-orange-800 dark:text-orange-200 mt-1 tabular-nums">{swiggyActiveCount}</div>
         </div>
-        <div className="bg-red-50 rounded-2xl p-4 border border-red-200 shadow-sm">
-          <div className="text-xs font-semibold text-red-700">Zomato Active</div>
-          <div className="text-2xl font-black text-red-800 mt-1">{zomatoActiveCount}</div>
+        <div className="bg-gradient-to-b from-red-50/80 to-white dark:from-red-500/15 dark:to-[#181a20] rounded-2xl p-4 border border-red-200/80 dark:border-red-500/30 shadow-2xs">
+          <div className="text-xs font-bold text-red-700 dark:text-red-300">Zomato Active</div>
+          <div className="text-2xl font-extrabold text-red-800 dark:text-red-200 mt-1 tabular-nums">{zomatoActiveCount}</div>
         </div>
-        <div className="bg-emerald-50 rounded-2xl p-4 border border-emerald-200 shadow-sm">
-          <div className="text-xs font-semibold text-emerald-700">Completed Online</div>
-          <div className="text-2xl font-black text-emerald-800 mt-1">{completedOrders.length}</div>
+        <div className="bg-gradient-to-b from-emerald-50/80 to-white dark:from-emerald-500/15 dark:to-[#181a20] rounded-2xl p-4 border border-emerald-200/80 dark:border-emerald-500/30 shadow-2xs">
+          <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">Completed Online</div>
+          <div className="text-2xl font-extrabold text-emerald-800 dark:text-emerald-200 mt-1 tabular-nums">{completedOrders.length}</div>
         </div>
       </div>
 
       {/* UrbanPiper Webhook Setup & Free Test Simulator */}
-      <div className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm mb-5">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-red-100 text-red-700 flex items-center justify-center">
+      <div className="pos-card rounded-2xl p-5 mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-red-50 dark:bg-red-500/15 border border-red-100 dark:border-red-500/25 text-red-600 flex items-center justify-center">
               <TruckIcon size={18} />
             </div>
             <div>
-              <h2 className="font-bold text-slate-900 text-base">UrbanPiper Webhook & Free Test Simulator</h2>
-              <p className="text-xs text-slate-500">
+              <h2 className="font-extrabold text-zinc-900 dark:text-zinc-50 text-base">UrbanPiper Webhook &amp; Free Test Simulator</h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 Paste this URL in UrbanPiper when ready, or click a button below to test a live webhook for free.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2 mb-3">
+        <div className="flex flex-col sm:flex-row gap-2 mb-3.5">
           <input
             type="text"
             readOnly
             value={webhookUrl}
-            className="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs sm:text-sm font-mono text-slate-800"
+            className="flex-1 px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200 dark:border-white/10 text-xs sm:text-sm font-mono text-zinc-700 dark:text-zinc-200"
           />
           <button
             type="button"
             onClick={handleCopyUrl}
-            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 shrink-0"
+            className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 shrink-0 transition-all"
           >
             {copied ? <CheckIcon size={15} /> : null}
             <span>{copied ? "Copied URL" : "Copy Webhook URL"}</span>
@@ -186,7 +188,7 @@ export default function OnlineOrdersPage() {
             type="button"
             disabled={simulating !== null}
             onClick={() => simulateIncomingOrder("SWIGGY")}
-            className="px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 disabled:opacity-60 text-white text-sm font-bold flex items-center gap-2"
+            className="px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
           >
             <SendIcon size={15} />
             <span>{simulating === "SWIGGY" ? "Sending Swiggy Webhook..." : "Simulate Swiggy Order"}</span>
@@ -196,7 +198,7 @@ export default function OnlineOrdersPage() {
             type="button"
             disabled={simulating !== null}
             onClick={() => simulateIncomingOrder("ZOMATO")}
-            className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-bold flex items-center gap-2"
+            className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
           >
             <SendIcon size={15} />
             <span>{simulating === "ZOMATO" ? "Sending Zomato Webhook..." : "Simulate Zomato Order"}</span>
@@ -205,10 +207,10 @@ export default function OnlineOrdersPage() {
 
         {simMessage && (
           <div
-            className={`mt-3 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold ${
+            className={`mt-3.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold ${
               simMessage.ok
-                ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
-                : "bg-red-50 text-red-800 border border-red-200"
+                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30"
+                : "bg-red-50 dark:bg-red-500/15 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-500/30"
             }`}
           >
             {simMessage.text}
@@ -217,13 +219,13 @@ export default function OnlineOrdersPage() {
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div className="inline-flex bg-white rounded-xl p-1 border border-slate-200">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div className="inline-flex bg-white/90 dark:bg-[#181a20] rounded-2xl p-1 border border-zinc-200/80 dark:border-white/10 shadow-2xs gap-1">
           <button
             type="button"
             onClick={() => setTab("ACTIVE")}
-            className={`px-4 py-1.5 rounded-lg text-sm font-bold ${
-              tab === "ACTIVE" ? "bg-red-700 text-white" : "text-slate-600 hover:bg-slate-100"
+            className={`px-4 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition-all tabular-nums ${
+              tab === "ACTIVE" ? "bg-red-600 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/10"
             }`}
           >
             Active ({activeOrders.length})
@@ -231,22 +233,22 @@ export default function OnlineOrdersPage() {
           <button
             type="button"
             onClick={() => setTab("COMPLETED")}
-            className={`px-4 py-1.5 rounded-lg text-sm font-bold ${
-              tab === "COMPLETED" ? "bg-red-700 text-white" : "text-slate-600 hover:bg-slate-100"
+            className={`px-4 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition-all tabular-nums ${
+              tab === "COMPLETED" ? "bg-zinc-900 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/10"
             }`}
           >
             Completed ({completedOrders.length})
           </button>
         </div>
 
-        <div className="inline-flex bg-white rounded-xl p-1 border border-slate-200">
+        <div className="inline-flex bg-white/90 dark:bg-[#181a20] rounded-2xl p-1 border border-zinc-200/80 dark:border-white/10 shadow-2xs gap-1">
           {(["ALL", "SWIGGY", "ZOMATO"] as const).map((ch) => (
             <button
               key={ch}
               type="button"
               onClick={() => setChannelFilter(ch)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                channelFilter === ch ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                channelFilter === ch ? "bg-zinc-900 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/10"
               }`}
             >
               {ch === "ALL" ? "All Channels" : ch === "SWIGGY" ? "Swiggy" : "Zomato"}
@@ -257,11 +259,11 @@ export default function OnlineOrdersPage() {
 
       {/* Orders Grid */}
       {visibleOrders.length === 0 ? (
-        <div className="bg-white rounded-2xl p-10 border border-slate-200 text-center text-slate-500">
-          <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
+        <div className="pos-card rounded-3xl p-12 text-center text-zinc-500 dark:text-zinc-400">
+          <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-white/10 text-zinc-400 flex items-center justify-center mx-auto mb-3 border border-zinc-200/70">
             <TruckIcon size={24} />
           </div>
-          <p className="font-bold text-slate-700">No {tab.toLowerCase()} Swiggy or Zomato orders</p>
+          <p className="font-extrabold text-zinc-800 dark:text-zinc-100">No {tab.toLowerCase()} Swiggy or Zomato orders</p>
           <p className="text-sm mt-1">
             Tap <strong>Simulate Swiggy Order</strong> or <strong>Simulate Zomato Order</strong> above to test live webhook import.
           </p>
@@ -276,44 +278,43 @@ export default function OnlineOrdersPage() {
             return (
               <div
                 key={order.id}
-                className={`bg-white rounded-2xl p-4 border-2 shadow-sm flex flex-col justify-between ${
-                  isSwiggy ? "border-orange-200" : "border-red-200"
-                }`}
+                className="relative overflow-hidden pos-card pos-card-hover rounded-2xl p-5 pt-6 flex flex-col justify-between"
               >
+                <div className={`absolute top-0 inset-x-0 h-1.5 ${isSwiggy ? "bg-orange-500" : "bg-red-600"}`} />
                 <div>
-                  <div className="flex items-start justify-between gap-2 mb-3">
+                  <div className="flex items-start justify-between gap-2 mb-3.5">
                     <div>
                       <span
-                        className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-black text-white ${
+                        className={`inline-block px-2.5 py-0.5 rounded-md text-[10px] font-extrabold tracking-wide text-white ${
                           isSwiggy ? "bg-orange-500" : "bg-red-600"
                         }`}
                       >
                         {isSwiggy ? "SWIGGY" : "ZOMATO"}
                       </span>
-                      <div className="font-extrabold text-slate-900 mt-1">
+                      <div className="font-extrabold text-zinc-900 dark:text-zinc-50 mt-1.5 tabular-nums">
                         Order #{order.orderNumber}
                       </div>
                       {order.externalOrderId && (
-                        <div className="text-xs font-mono text-slate-500">Ref: {order.externalOrderId}</div>
+                        <div className="text-xs font-mono text-zinc-500 dark:text-zinc-400">Ref: {order.externalOrderId}</div>
                       )}
                     </div>
                     <div className="text-right">
                       {orderKot && (
                         <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
                             KOT_BADGE[orderKot.status]
                           }`}
                         >
                           KOT #{orderKot.kotNumber} · {orderKot.status}
                         </span>
                       )}
-                      <div className="text-[11px] text-slate-400 mt-1">
+                      <div className="text-[11px] text-zinc-400 mt-1 tabular-nums">
                         {new Date(order.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </div>
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 border-t border-b border-slate-100 py-2.5 mb-3">
+                  <div className="space-y-1.5 border-t border-b border-zinc-100 py-3 mb-3.5">
                     {order.items.map((item) => (
                       <div key={item.id} className="flex items-start justify-between gap-2 text-sm">
                         <div className="flex items-start gap-1.5 min-w-0">
@@ -321,13 +322,15 @@ export default function OnlineOrdersPage() {
                             <VegBadge isVeg={item.isVeg} />
                           </span>
                           <div className="min-w-0">
-                            <span className="font-semibold text-slate-800">
+                            <span className="font-semibold text-zinc-800 dark:text-zinc-100">
                               {item.name} ×{item.qty}
                             </span>
-                            {item.note && <div className="text-xs text-amber-700">Note: {item.note}</div>}
+                            {item.note && <div className="text-xs text-amber-700 dark:text-amber-300">Note: {item.note}</div>}
                           </div>
                         </div>
-                        <span className="font-semibold text-slate-700 shrink-0">₹{item.price * item.qty}</span>
+                        <span className="font-semibold text-zinc-700 dark:text-zinc-200 shrink-0 tabular-nums">
+                          ₹{item.price * item.qty}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -335,12 +338,12 @@ export default function OnlineOrdersPage() {
 
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs text-slate-500">Total (incl. {settings.gstPercent}% GST)</div>
-                    <div className="text-lg font-black text-slate-900">₹{totals.total}</div>
+                    <div className="text-xs text-zinc-500 dark:text-zinc-400">Total (incl. {settings.gstPercent}% GST)</div>
+                    <div className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">₹{totals.total}</div>
                   </div>
                   <Link
                     href={`/order/${order.id}`}
-                    className="px-3.5 py-2 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs font-bold flex items-center gap-1.5"
+                    className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all"
                   >
                     <ReceiptIcon size={14} />
                     <span>{order.status === "PAID" ? "View Order" : "Bill & Settle"}</span>
