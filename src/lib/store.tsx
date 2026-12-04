@@ -60,6 +60,7 @@ const SEED: Data = {
 };
 
 const DATA_KEY = "ponnusami-pos:data:v2";
+const OFFLINE_BASE_KEY = "ponnusami-pos:offline-base:v1";
 const SESSION_KEY = "ponnusami-pos:session";
 
 export const uid = (p: string) => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -76,6 +77,7 @@ export function calcTotals(order: Order, gstPercent: number) {
 interface Store extends Data {
   ready: boolean;
   syncStatus: SyncStatus;
+  pendingOfflineSync: boolean;
   currentStaff: Staff | null;
   login: (pin: string) => Staff | null;
   logout: () => void;
@@ -130,11 +132,42 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [staffId, setStaffId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(isSupabaseConfigured ? "syncing" : "local");
+  const [pendingOfflineSync, setPendingOfflineSync] = useState(false);
 
   const prevDataRef = useRef<Data | null>(null);
   const lastRemoteRef = useRef<Data | null>(null);
+  const latestDataRef = useRef<Data>(SEED);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const inFlightWritesRef = useRef(0);
+
+  const readOfflineBase = (): Data | null => {
+    try {
+      const raw = localStorage.getItem(OFFLINE_BASE_KEY);
+      return raw ? (JSON.parse(raw) as Data) : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const markOfflineBaseIfUnset = (baseSnapshot: Data) => {
+    try {
+      if (!localStorage.getItem(OFFLINE_BASE_KEY)) {
+        localStorage.setItem(OFFLINE_BASE_KEY, JSON.stringify(baseSnapshot));
+      }
+      setPendingOfflineSync(true);
+    } catch {
+      /* ignore storage quota errors */
+    }
+  };
+
+  const clearOfflineBase = () => {
+    try {
+      localStorage.removeItem(OFFLINE_BASE_KEY);
+    } catch {
+      /* ignore */
+    }
+    setPendingOfflineSync(false);
+  };
 
   // Load localStorage cache first for instant startup, then hydrate & subscribe via Supabase Realtime
   useEffect(() => {
@@ -151,6 +184,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       const fresh: Data = { ...snapshot };
       lastRemoteRef.current = fresh;
       prevDataRef.current = fresh;
+      latestDataRef.current = fresh;
       setData(fresh);
     };
 
@@ -167,10 +201,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         /* ignore corrupted storage */
       }
       prevDataRef.current = SEED;
+      latestDataRef.current = SEED;
       return SEED;
     };
 
     loadLocalCache();
+    setPendingOfflineSync(Boolean(readOfflineBase()));
     setStaffId(sessionStorage.getItem(SESSION_KEY));
     setReady(true);
 
@@ -193,8 +229,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       return () => window.removeEventListener("storage", onStorage);
     }
 
+    // Push any queued offline edits to Supabase BEFORE pulling remote state
+    const flushOfflineQueue = async (): Promise<boolean> => {
+      const offlineBase = readOfflineBase();
+      if (!offlineBase) return true;
+      if (typeof navigator !== "undefined" && !navigator.onLine) return false;
+      try {
+        setSyncStatus("syncing");
+        await syncDiffToSupabase(client, offlineBase, latestDataRef.current);
+        clearOfflineBase();
+        return true;
+      } catch (err) {
+        console.warn("[POS Sync] Still offline — queued edits preserved locally:", err);
+        if (active) setSyncStatus("offline");
+        return false;
+      }
+    };
+
     const pullFromSupabase = async (allowSeed: boolean) => {
       if (!active) return;
+      // Never overwrite un-uploaded offline edits
+      const flushed = await flushOfflineQueue();
+      if (!flushed || !active) return;
       try {
         const { data: remoteData, isEmptyDb } = await fetchAllFromSupabase(client, SEED);
         if (!active) return;
@@ -218,7 +274,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (!active) return;
       if (refreshTimer) clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
-        if (!active || inFlightWritesRef.current > 0) return;
+        if (!active || inFlightWritesRef.current > 0 || readOfflineBase()) return;
         void pullFromSupabase(false);
       }, 350);
     };
@@ -235,7 +291,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
     channel.subscribe((status) => {
       if (!active) return;
-      if (status === "SUBSCRIBED") setSyncStatus("cloud");
+      if (status === "SUBSCRIBED" && !readOfflineBase()) setSyncStatus("cloud");
       if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") setSyncStatus("offline");
     });
 
@@ -261,8 +317,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Persist to localStorage + push incremental diffs to Supabase
+  // Persist to localStorage + push incremental diffs to Supabase (or queue when offline)
   useEffect(() => {
+    latestDataRef.current = data;
     if (!ready) return;
     try {
       localStorage.setItem(DATA_KEY, JSON.stringify(data));
@@ -281,19 +338,28 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const client = getSupabaseClient();
     if (!client || !prev || prev === data) return;
 
+    // If browser is offline, record baseline snapshot so full diff uploads automatically on reconnect
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      markOfflineBaseIfUnset(prev);
+      setSyncStatus("offline");
+      return;
+    }
+
     inFlightWritesRef.current += 1;
     setSyncStatus("syncing");
 
-    const prevSnapshot = prev;
+    const prevSnapshot = readOfflineBase() ?? prev;
     const nextSnapshot = data;
     writeQueueRef.current = writeQueueRef.current
       .then(() => syncDiffToSupabase(client, prevSnapshot, nextSnapshot))
       .then(() => {
+        clearOfflineBase();
         inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
         if (inFlightWritesRef.current === 0) setSyncStatus("cloud");
       })
       .catch((err) => {
-        console.warn("[POS Sync] Failed to push update to Supabase:", err);
+        console.warn("[POS Sync] Failed to push update — queued for reconnect:", err);
+        markOfflineBaseIfUnset(prevSnapshot);
         inFlightWritesRef.current = Math.max(0, inFlightWritesRef.current - 1);
         setSyncStatus("offline");
       });
@@ -314,6 +380,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ...data,
       ready,
       syncStatus,
+      pendingOfflineSync,
       currentStaff,
 
       login(pin) {
@@ -784,7 +851,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         setData(SEED);
       },
     };
-  }, [data, ready, syncStatus, staffId, nameTaken]);
+  }, [data, ready, syncStatus, pendingOfflineSync, staffId, nameTaken]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }

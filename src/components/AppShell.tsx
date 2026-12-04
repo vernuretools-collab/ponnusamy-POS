@@ -46,7 +46,7 @@ export function AppShell({
   children: ReactNode;
   requiredPerm?: Permission;
 }) {
-  const { ready, syncStatus, currentStaff, settings, logout } = useStore();
+  const { ready, syncStatus, pendingOfflineSync, currentStaff, settings, logout } = useStore();
   const router = useRouter();
   const pathname = usePathname();
 
@@ -134,7 +134,9 @@ export function AppShell({
                   : syncStatus === "syncing"
                   ? "Syncing"
                   : syncStatus === "offline"
-                  ? "Offline"
+                  ? pendingOfflineSync
+                    ? "Offline · Queued"
+                    : "Offline"
                   : "Local"}
               </span>
             </span>
