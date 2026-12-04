@@ -1,0 +1,418 @@
+"use client";
+
+import { useState } from "react";
+import { AppShell } from "@/components/AppShell";
+import { CheckIcon, CloseIcon, PlusIcon, ShieldUserIcon, StoreIcon } from "@/components/Icons";
+import { useStore } from "@/lib/store";
+import { ROLE_LABEL, type Role, type Staff } from "@/lib/types";
+
+const ROLES: Role[] = ["ADMIN", "MANAGER", "CASHIER", "WAITER", "KITCHEN"];
+
+export default function AdminStaffAndSettingsPage() {
+  const { staff, settings, addStaff, updateStaff, updateSettings } = useStore();
+  const [tab, setTab] = useState<"STAFF" | "SETTINGS">("STAFF");
+
+  // Add Staff form
+  const [name, setName] = useState("");
+  const [role, setRole] = useState<Role>("WAITER");
+  const [pin, setPin] = useState("");
+  const [staffError, setStaffError] = useState("");
+  const [showPins, setShowPins] = useState(false);
+
+  // Edit Staff modal
+  const [editing, setEditing] = useState<Staff | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editRole, setEditRole] = useState<Role>("WAITER");
+  const [editPin, setEditPin] = useState("");
+  const [editError, setEditError] = useState("");
+
+  // Restaurant Bill Settings form
+  const [restName, setRestName] = useState(settings.name);
+  const [address, setAddress] = useState(settings.address);
+  const [phone, setPhone] = useState(settings.phone);
+  const [gstin, setGstin] = useState(settings.gstin);
+  const [fssai, setFssai] = useState(settings.fssai);
+  const [gstPercent, setGstPercent] = useState(String(settings.gstPercent));
+  const [savedNotice, setSavedNotice] = useState(false);
+
+  function handleAddStaff(e: React.FormEvent) {
+    e.preventDefault();
+    const res = addStaff({ name, role, pin, active: true });
+    if (!res.ok) {
+      setStaffError(res.error ?? "Could not add staff.");
+      return;
+    }
+    setName("");
+    setPin("");
+    setRole("WAITER");
+    setStaffError("");
+  }
+
+  function openEdit(s: Staff) {
+    setEditing(s);
+    setEditName(s.name);
+    setEditRole(s.role);
+    setEditPin(s.pin);
+    setEditError("");
+  }
+
+  function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    const res = updateStaff(editing.id, { name: editName, role: editRole, pin: editPin });
+    if (!res.ok) {
+      setEditError(res.error ?? "Could not update staff.");
+      return;
+    }
+    setEditing(null);
+  }
+
+  function toggleActive(s: Staff) {
+    const res = updateStaff(s.id, { active: !s.active });
+    if (!res.ok) setStaffError(res.error ?? "Cannot update status.");
+    else setStaffError("");
+  }
+
+  function saveSettings(e: React.FormEvent) {
+    e.preventDefault();
+    updateSettings({
+      name: restName.trim() || "Ponnusami Restaurant",
+      address: address.trim(),
+      phone: phone.trim(),
+      gstin: gstin.trim(),
+      fssai: fssai.trim(),
+      gstPercent: Math.min(28, Math.max(0, Number(gstPercent) || 0)),
+    });
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 2500);
+  }
+
+  return (
+    <AppShell requiredPerm="MANAGE_STAFF">
+      <div className="mb-5">
+        <h1 className="text-2xl font-extrabold text-slate-900">Staff PINs &amp; Bill Settings</h1>
+        <p className="text-sm text-slate-500">
+          Manage staff access PINs and update the restaurant details printed on every 80mm bill.
+        </p>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex gap-2 mb-5">
+        <button
+          type="button"
+          onClick={() => setTab("STAFF")}
+          className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
+            tab === "STAFF" ? "bg-slate-900 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-700"
+          }`}
+        >
+          <ShieldUserIcon size={16} />
+          <span>Staff &amp; PINs ({staff.length})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("SETTINGS")}
+          className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
+            tab === "SETTINGS" ? "bg-slate-900 text-white shadow-sm" : "bg-white border border-slate-200 text-slate-700"
+          }`}
+        >
+          <StoreIcon size={16} />
+          <span>Restaurant Bill Details</span>
+        </button>
+      </div>
+
+      {/* TAB 1: STAFF & PINS */}
+      {tab === "STAFF" && (
+        <div className="space-y-5">
+          {/* Add Staff Form */}
+          <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+            <h2 className="text-base font-bold text-slate-900 mb-3">Add Staff Member</h2>
+            <form onSubmit={handleAddStaff} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Staff name (e.g. Karthik)"
+                className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+              />
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as Role)}
+                className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                {ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_LABEL[r]}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                value={pin}
+                onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                placeholder="4-digit PIN (e.g. 6666)"
+                className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-bold flex items-center justify-center gap-1.5"
+              >
+                <PlusIcon size={15} />
+                <span>Add Staff</span>
+              </button>
+            </form>
+            {staffError && <p className="text-xs font-semibold text-red-600 mt-2">{staffError}</p>}
+          </section>
+
+          {/* Staff List */}
+          <section className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-bold text-slate-900">All Staff Accounts</h2>
+              <button
+                type="button"
+                onClick={() => setShowPins((v) => !v)}
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700"
+              >
+                {showPins ? "Hide PINs" : "Show PINs"}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {staff.map((s) => (
+                <div
+                  key={s.id}
+                  className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 ${
+                    s.active ? "bg-white border-slate-200" : "bg-slate-50 border-slate-200 opacity-65"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-extrabold text-slate-900">{s.name}</div>
+                      <div className="text-xs text-slate-500 mt-0.5">{ROLE_LABEL[s.role]}</div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-900 text-xs font-extrabold tracking-widest">
+                      {showPins ? s.pin : "••••"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(s)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-800"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleActive(s)}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold ml-auto ${
+                        s.active
+                          ? "bg-emerald-100 text-emerald-800 hover:bg-emerald-200"
+                          : "bg-slate-200 text-slate-700 hover:bg-slate-300"
+                      }`}
+                    >
+                      {s.active ? "Active" : "Inactive"}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* TAB 2: RESTAURANT BILL SETTINGS */}
+      {tab === "SETTINGS" && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <form
+            onSubmit={saveSettings}
+            className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-4"
+          >
+            <h2 className="text-base font-extrabold text-slate-900">Bill Header &amp; Tax Details</h2>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Restaurant Name</label>
+              <input
+                type="text"
+                value={restName}
+                onChange={(e) => setRestName(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Address</label>
+              <textarea
+                rows={2}
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">Phone Number</label>
+                <input
+                  type="text"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">GST % (Split CGST + SGST)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={28}
+                  step="0.5"
+                  value={gstPercent}
+                  onChange={(e) => setGstPercent(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">GSTIN</label>
+                <input
+                  type="text"
+                  value={gstin}
+                  onChange={(e) => setGstin(e.target.value)}
+                  placeholder="33XXXXX0000X1Z5"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">FSSAI License No.</label>
+                <input
+                  type="text"
+                  value={fssai}
+                  onChange={(e) => setFssai(e.target.value)}
+                  placeholder="124XXXXXXXXXXX"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 pt-2">
+              <button
+                type="submit"
+                className="px-5 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-bold"
+              >
+                Save Bill Settings
+              </button>
+              {savedNotice && (
+                <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
+                  <CheckIcon size={14} /> Saved!
+                </span>
+              )}
+            </div>
+          </form>
+
+          {/* Live 80mm Receipt Header Preview */}
+          <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 p-6 shadow-xs">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-3">
+              80mm Thermal Bill Preview
+            </div>
+            <div className="max-w-[290px] mx-auto bg-slate-50 border border-dashed border-slate-300 rounded-xl p-4 font-mono text-xs text-slate-900 space-y-1">
+              <div className="text-center font-bold text-sm">{restName || "Ponnusami Restaurant"}</div>
+              <div className="text-center text-[11px]">{address || "Address"}</div>
+              <div className="text-center text-[11px]">Ph: {phone || "-"}</div>
+              <div className="text-center text-[11px]">GSTIN: {gstin || "-"}</div>
+              {fssai && <div className="text-center text-[11px]">FSSAI: {fssai}</div>}
+              <div className="border-t border-dashed border-slate-400 my-2" />
+              <div className="flex justify-between">
+                <span>Masala Dosa x2</span>
+                <span>160</span>
+              </div>
+              <div className="border-t border-dashed border-slate-400 my-2" />
+              <div className="flex justify-between text-[11px]">
+                <span>CGST ({(Number(gstPercent) || 0) / 2}%)</span>
+                <span>Rs.{((160 * (Number(gstPercent) || 0)) / 200).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between text-[11px]">
+                <span>SGST ({(Number(gstPercent) || 0) / 2}%)</span>
+                <span>Rs.{((160 * (Number(gstPercent) || 0)) / 200).toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between font-bold pt-1 border-t border-dashed border-slate-400">
+                <span>TOTAL</span>
+                <span>Rs.{Math.round(160 * (1 + (Number(gstPercent) || 0) / 100))}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Staff Modal */}
+      {editing && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <form onSubmit={saveEdit} className="w-full max-w-sm bg-white rounded-2xl p-6 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-slate-900">Edit Staff</h3>
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600"
+                aria-label="Close"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Name</label>
+              <input
+                type="text"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">Role</label>
+              <select
+                value={editRole}
+                onChange={(e) => setEditRole(e.target.value as Role)}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                {ROLES.map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_LABEL[r]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">4-Digit PIN</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                value={editPin}
+                onChange={(e) => setEditPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+            {editError && <p className="text-xs font-semibold text-red-600">{editError}</p>}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 text-sm font-bold text-slate-700"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-red-700 text-white text-sm font-bold">
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </AppShell>
+  );
+}

@@ -1,0 +1,658 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  SEED_CATEGORIES,
+  SEED_INVENTORY,
+  SEED_MENU,
+  SEED_RECIPES,
+  SEED_SETTINGS,
+  SEED_STAFF,
+  SEED_TABLES,
+  SEED_ZONES,
+} from "./seed";
+import type {
+  Bill,
+  Category,
+  DiningTable,
+  InventoryItem,
+  KotStatus,
+  KotTicket,
+  MenuItem,
+  Order,
+  OrderChannel,
+  PaymentMethod,
+  RecipeLine,
+  RestaurantSettings,
+  Staff,
+  StockLog,
+  Zone,
+} from "./types";
+
+interface Data {
+  settings: RestaurantSettings;
+  staff: Staff[];
+  zones: Zone[];
+  tables: DiningTable[];
+  categories: Category[];
+  menu: MenuItem[];
+  inventory: InventoryItem[];
+  recipes: Record<string, RecipeLine[]>;
+  stockLogs: StockLog[];
+  orders: Order[];
+  kots: KotTicket[];
+  bills: Bill[];
+  nextOrderNumber: number;
+  nextKotNumber: number;
+  nextBillNumber: number;
+}
+
+const SEED: Data = {
+  settings: SEED_SETTINGS,
+  staff: SEED_STAFF,
+  zones: SEED_ZONES,
+  tables: SEED_TABLES,
+  categories: SEED_CATEGORIES,
+  menu: SEED_MENU,
+  inventory: SEED_INVENTORY,
+  recipes: SEED_RECIPES,
+  stockLogs: [],
+  orders: [],
+  kots: [],
+  bills: [],
+  nextOrderNumber: 101,
+  nextKotNumber: 1,
+  nextBillNumber: 1001,
+};
+
+const DATA_KEY = "ponnusami-pos:data:v2";
+const SESSION_KEY = "ponnusami-pos:session";
+
+export const uid = (p: string) => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export function calcTotals(order: Order, gstPercent: number) {
+  const subtotal = order.items.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const discountAmount = Math.round((subtotal * (order.discountPercent || 0)) / 100);
+  const taxable = Math.max(0, subtotal - discountAmount);
+  const halfGst = Number(((taxable * (gstPercent / 2)) / 100).toFixed(2));
+  const total = Math.round(taxable + halfGst * 2);
+  return { subtotal, discountAmount, taxable, cgst: halfGst, sgst: halfGst, total };
+}
+
+interface Store extends Data {
+  ready: boolean;
+  currentStaff: Staff | null;
+  login: (pin: string) => Staff | null;
+  logout: () => void;
+
+  addZone: (name: string, color: string) => void;
+  updateZone: (id: string, patch: Partial<Omit<Zone, "id" | "builtIn">>) => void;
+  deleteZone: (id: string) => { ok: boolean; error?: string };
+
+  addTable: (t: Omit<DiningTable, "id" | "status">) => { ok: boolean; error?: string };
+  updateTable: (id: string, patch: Partial<Omit<DiningTable, "id">>) => { ok: boolean; error?: string };
+  deleteTable: (id: string) => { ok: boolean; error?: string };
+  blockTable: (id: string, reason: string) => void;
+  unblockTable: (id: string) => void;
+
+  addMenuItem: (m: Omit<MenuItem, "id">) => void;
+  updateMenuItem: (id: string, patch: Partial<Omit<MenuItem, "id">>) => void;
+  deleteMenuItem: (id: string) => void;
+
+  // Inventory & Recipes
+  addInventoryItem: (item: Omit<InventoryItem, "id">) => void;
+  updateInventoryItem: (id: string, patch: Partial<Omit<InventoryItem, "id">>) => void;
+  deleteInventoryItem: (id: string) => void;
+  adjustStock: (id: string, delta: number, reason: string) => void;
+  setDishRecipe: (menuItemId: string, lines: RecipeLine[]) => void;
+
+  // Orders, KOT & Billing
+  openTableOrder: (tableId: string) => string | null;
+  createQuickOrder: (channel: Exclude<OrderChannel, "DINE_IN">, externalOrderId?: string) => string;
+  addItemToOrder: (orderId: string, menuItem: MenuItem) => void;
+  updateOrderItemQty: (orderId: string, itemId: string, delta: number) => void;
+  updateOrderItemNote: (orderId: string, itemId: string, note: string) => void;
+  setOrderDiscount: (orderId: string, discountPercent: number) => void;
+  sendKot: (orderId: string) => { ok: boolean; ticket?: KotTicket; error?: string };
+  updateKotStatus: (kotId: string, status: KotStatus) => void;
+  markOrderBilled: (orderId: string) => void;
+  settleOrder: (orderId: string, method: PaymentMethod) => { ok: boolean; bill?: Bill; error?: string };
+  cancelEmptyOrder: (orderId: string) => void;
+
+  // Staff & Restaurant Settings
+  addStaff: (member: Omit<Staff, "id">) => { ok: boolean; error?: string };
+  updateStaff: (id: string, patch: Partial<Omit<Staff, "id">>) => { ok: boolean; error?: string };
+  updateSettings: (patch: Partial<RestaurantSettings>) => void;
+
+  resetDemoData: () => void;
+}
+
+const Ctx = createContext<Store | null>(null);
+
+export function StoreProvider({ children }: { children: ReactNode }) {
+  const [data, setData] = useState<Data>(SEED);
+  const [staffId, setStaffId] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+
+  // Load from localStorage once on mount + sync across tabs (Waiter <-> Kitchen)
+  useEffect(() => {
+    const mergeSeedMenuImages = (savedMenu?: MenuItem[]): MenuItem[] => {
+      if (!savedMenu) return SEED.menu;
+      const seedImgById = Object.fromEntries(SEED.menu.map((m) => [m.id, m.imageUrl]));
+      return savedMenu.map((m) => (m.imageUrl ? m : { ...m, imageUrl: seedImgById[m.id] }));
+    };
+
+    const load = () => {
+      try {
+        const raw = localStorage.getItem(DATA_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<Data>;
+          setData({ ...SEED, ...parsed, menu: mergeSeedMenuImages(parsed.menu) });
+        }
+      } catch {
+        /* ignore corrupted storage */
+      }
+    };
+    load();
+    setStaffId(sessionStorage.getItem(SESSION_KEY));
+    setReady(true);
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === DATA_KEY && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue) as Partial<Data>;
+          setData({ ...SEED, ...parsed, menu: mergeSeedMenuImages(parsed.menu) });
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  useEffect(() => {
+    if (ready) localStorage.setItem(DATA_KEY, JSON.stringify(data));
+  }, [data, ready]);
+
+  const nameTaken = useCallback(
+    (name: string, exceptId?: string) =>
+      data.tables.some((t) => t.id !== exceptId && t.name.trim().toLowerCase() === name.trim().toLowerCase()),
+    [data.tables]
+  );
+
+  const store = useMemo<Store>(() => {
+    const currentStaff = data.staff.find((s) => s.id === staffId && s.active) ?? null;
+    const patchTables = (fn: (t: DiningTable) => DiningTable) =>
+      setData((d) => ({ ...d, tables: d.tables.map(fn) }));
+
+    return {
+      ...data,
+      ready,
+      currentStaff,
+
+      login(pin) {
+        const s = data.staff.find((x) => x.active && x.pin === pin) ?? null;
+        if (s) {
+          sessionStorage.setItem(SESSION_KEY, s.id);
+          setStaffId(s.id);
+        }
+        return s;
+      },
+      logout() {
+        sessionStorage.removeItem(SESSION_KEY);
+        setStaffId(null);
+      },
+
+      addZone(name, color) {
+        setData((d) => ({ ...d, zones: [...d.zones, { id: uid("z"), name: name.trim(), color, builtIn: false }] }));
+      },
+      updateZone(id, patch) {
+        setData((d) => ({ ...d, zones: d.zones.map((z) => (z.id === id ? { ...z, ...patch } : z)) }));
+      },
+      deleteZone(id) {
+        const z = data.zones.find((x) => x.id === id);
+        if (!z) return { ok: false, error: "Zone not found" };
+        if (z.builtIn) return { ok: false, error: "Built-in zones can't be deleted (you can rename them)." };
+        if (data.tables.some((t) => t.zoneId === id))
+          return { ok: false, error: "Move or delete the tables in this zone first." };
+        setData((d) => ({ ...d, zones: d.zones.filter((x) => x.id !== id) }));
+        return { ok: true };
+      },
+
+      addTable(t) {
+        if (!t.name.trim()) return { ok: false, error: "Table name is required." };
+        if (nameTaken(t.name)) return { ok: false, error: `Table "${t.name}" already exists.` };
+        setData((d) => ({
+          ...d,
+          tables: [...d.tables, { ...t, name: t.name.trim(), id: uid("t"), status: "AVAILABLE" }],
+        }));
+        return { ok: true };
+      },
+      updateTable(id, patch) {
+        if (patch.name !== undefined) {
+          if (!patch.name.trim()) return { ok: false, error: "Table name is required." };
+          if (nameTaken(patch.name, id)) return { ok: false, error: `Table "${patch.name}" already exists.` };
+        }
+        patchTables((t) => (t.id === id ? { ...t, ...patch } : t));
+        return { ok: true };
+      },
+      deleteTable(id) {
+        const t = data.tables.find((x) => x.id === id);
+        if (t && (t.status === "OCCUPIED" || t.status === "BILLED"))
+          return { ok: false, error: "This table has a running order. Close the bill first." };
+        setData((d) => ({ ...d, tables: d.tables.filter((x) => x.id !== id) }));
+        return { ok: true };
+      },
+      blockTable(id, reason) {
+        patchTables((t) =>
+          t.id === id && t.status === "AVAILABLE" ? { ...t, status: "BLOCKED", blockedReason: reason.trim() || undefined } : t
+        );
+      },
+      unblockTable(id) {
+        patchTables((t) => (t.id === id && t.status === "BLOCKED" ? { ...t, status: "AVAILABLE", blockedReason: undefined } : t));
+      },
+
+      addMenuItem(m) {
+        setData((d) => ({ ...d, menu: [...d.menu, { ...m, id: uid("m") }] }));
+      },
+      updateMenuItem(id, patch) {
+        setData((d) => ({ ...d, menu: d.menu.map((m) => (m.id === id ? { ...m, ...patch } : m)) }));
+      },
+      deleteMenuItem(id) {
+        setData((d) => ({ ...d, menu: d.menu.filter((m) => m.id !== id) }));
+      },
+
+      addInventoryItem(item) {
+        setData((d) => ({
+          ...d,
+          inventory: [...d.inventory, { ...item, id: uid("inv"), name: item.name.trim() }],
+        }));
+      },
+      updateInventoryItem(id, patch) {
+        setData((d) => ({
+          ...d,
+          inventory: d.inventory.map((i) => (i.id === id ? { ...i, ...patch } : i)),
+        }));
+      },
+      deleteInventoryItem(id) {
+        setData((d) => ({
+          ...d,
+          inventory: d.inventory.filter((i) => i.id !== id),
+          recipes: Object.fromEntries(
+            Object.entries(d.recipes).map(([menuId, lines]) => [
+              menuId,
+              lines.filter((l) => l.inventoryItemId !== id),
+            ])
+          ),
+        }));
+      },
+      adjustStock(id, delta, reason) {
+        if (!delta) return;
+        const now = new Date().toISOString();
+        setData((d) => {
+          const target = d.inventory.find((i) => i.id === id);
+          if (!target) return d;
+          const nextStock = Math.max(0, Number((target.currentStock + delta).toFixed(3)));
+          const log: StockLog = {
+            id: uid("log"),
+            inventoryItemId: target.id,
+            itemName: target.name,
+            delta: Number(delta.toFixed(3)),
+            unit: target.unit,
+            reason: reason.trim() || (delta > 0 ? "Restock" : "Manual Adjustment"),
+            createdAt: now,
+            staffName: currentStaff?.name ?? "Staff",
+          };
+          return {
+            ...d,
+            inventory: d.inventory.map((i) => (i.id === id ? { ...i, currentStock: nextStock } : i)),
+            stockLogs: [log, ...d.stockLogs].slice(0, 150),
+          };
+        });
+      },
+      setDishRecipe(menuItemId, lines) {
+        const clean = lines.filter((l) => l.inventoryItemId && l.qtyPerDish > 0);
+        setData((d) => ({
+          ...d,
+          recipes: { ...d.recipes, [menuItemId]: clean },
+        }));
+      },
+
+      openTableOrder(tableId) {
+        const table = data.tables.find((t) => t.id === tableId);
+        if (!table || table.status === "BLOCKED") return null;
+
+        const existing = data.orders.find(
+          (o) => o.tableId === tableId && (o.status === "OPEN" || o.status === "BILLED")
+        );
+        if (existing) return existing.id;
+
+        const id = uid("ord");
+        const order: Order = {
+          id,
+          orderNumber: data.nextOrderNumber,
+          channel: "DINE_IN",
+          tableId: table.id,
+          tableName: table.name,
+          items: [],
+          status: "OPEN",
+          discountPercent: 0,
+          createdAt: new Date().toISOString(),
+          staffName: currentStaff?.name ?? "Staff",
+        };
+        setData((d) => ({
+          ...d,
+          orders: [order, ...d.orders],
+          nextOrderNumber: d.nextOrderNumber + 1,
+          tables: d.tables.map((t) => (t.id === tableId ? { ...t, status: "OCCUPIED" } : t)),
+        }));
+        return id;
+      },
+
+      createQuickOrder(channel, externalOrderId) {
+        const id = uid("ord");
+        const order: Order = {
+          id,
+          orderNumber: data.nextOrderNumber,
+          channel,
+          externalOrderId: externalOrderId?.trim() || undefined,
+          items: [],
+          status: "OPEN",
+          discountPercent: 0,
+          createdAt: new Date().toISOString(),
+          staffName: currentStaff?.name ?? "Staff",
+        };
+        setData((d) => ({
+          ...d,
+          orders: [order, ...d.orders],
+          nextOrderNumber: d.nextOrderNumber + 1,
+        }));
+        return id;
+      },
+
+      addItemToOrder(orderId, menuItem) {
+        setData((d) => ({
+          ...d,
+          orders: d.orders.map((o) => {
+            if (o.id !== orderId || o.status === "PAID" || o.status === "CANCELLED") return o;
+            const existing = o.items.find((i) => i.menuItemId === menuItem.id);
+            if (existing) {
+              return {
+                ...o,
+                items: o.items.map((i) => (i.id === existing.id ? { ...i, qty: i.qty + 1 } : i)),
+              };
+            }
+            return {
+              ...o,
+              items: [
+                ...o.items,
+                {
+                  id: uid("oi"),
+                  menuItemId: menuItem.id,
+                  name: menuItem.name,
+                  price: menuItem.price,
+                  qty: 1,
+                  isVeg: menuItem.isVeg,
+                  kotSentQty: 0,
+                },
+              ],
+            };
+          }),
+        }));
+      },
+
+      updateOrderItemQty(orderId, itemId, delta) {
+        setData((d) => ({
+          ...d,
+          orders: d.orders.map((o) => {
+            if (o.id !== orderId || o.status === "PAID" || o.status === "CANCELLED") return o;
+            const nextItems = o.items
+              .map((i) => {
+                if (i.id !== itemId) return i;
+                const nextQty = i.qty + delta;
+                // Don't reduce below already-sent KOT qty unless admin/manager
+                const minQty = currentStaff?.role === "ADMIN" || currentStaff?.role === "MANAGER" ? 0 : i.kotSentQty;
+                return { ...i, qty: Math.max(minQty, nextQty) };
+              })
+              .filter((i) => i.qty > 0);
+            return { ...o, items: nextItems };
+          }),
+        }));
+      },
+
+      updateOrderItemNote(orderId, itemId, note) {
+        setData((d) => ({
+          ...d,
+          orders: d.orders.map((o) =>
+            o.id !== orderId
+              ? o
+              : { ...o, items: o.items.map((i) => (i.id === itemId ? { ...i, note } : i)) }
+          ),
+        }));
+      },
+
+      setOrderDiscount(orderId, discountPercent) {
+        const clamped = Math.min(50, Math.max(0, Number(discountPercent) || 0));
+        setData((d) => ({
+          ...d,
+          orders: d.orders.map((o) => (o.id === orderId ? { ...o, discountPercent: clamped } : o)),
+        }));
+      },
+
+      sendKot(orderId) {
+        const order = data.orders.find((o) => o.id === orderId);
+        if (!order) return { ok: false, error: "Order not found." };
+
+        const pendingOrderItems = order.items.filter((i) => i.qty > i.kotSentQty);
+        const pendingItems = pendingOrderItems.map((i) => ({
+          name: i.name,
+          qty: i.qty - i.kotSentQty,
+          isVeg: i.isVeg,
+          note: i.note?.trim() || undefined,
+        }));
+
+        if (pendingItems.length === 0) {
+          return { ok: false, error: "No new items to send to kitchen." };
+        }
+
+        const now = new Date().toISOString();
+        const kotNumber = data.nextKotNumber;
+        const ticket: KotTicket = {
+          id: uid("kot"),
+          kotNumber,
+          orderId: order.id,
+          orderNumber: order.orderNumber,
+          channel: order.channel,
+          tableName: order.tableName,
+          externalOrderId: order.externalOrderId,
+          items: pendingItems,
+          status: "NEW",
+          createdAt: now,
+          updatedAt: now,
+        };
+
+        // Compute automatic ingredient deductions from recipes
+        const deductions: Record<string, number> = {};
+        for (const oi of pendingOrderItems) {
+          const deltaQty = oi.qty - oi.kotSentQty;
+          const recipe = data.recipes[oi.menuItemId] ?? [];
+          for (const line of recipe) {
+            deductions[line.inventoryItemId] =
+              (deductions[line.inventoryItemId] ?? 0) + line.qtyPerDish * deltaQty;
+          }
+        }
+
+        setData((d) => {
+          const newLogs: StockLog[] = [];
+          const nextInventory = d.inventory.map((inv) => {
+            const used = deductions[inv.id];
+            if (!used) return inv;
+            const roundedUsed = Number(used.toFixed(3));
+            const nextStock = Math.max(0, Number((inv.currentStock - roundedUsed).toFixed(3)));
+            newLogs.push({
+              id: uid("log"),
+              inventoryItemId: inv.id,
+              itemName: inv.name,
+              delta: -roundedUsed,
+              unit: inv.unit,
+              reason: `Auto-deduct (KOT #${kotNumber})`,
+              createdAt: now,
+              staffName: currentStaff?.name ?? "System",
+            });
+            return { ...inv, currentStock: nextStock };
+          });
+
+          return {
+            ...d,
+            kots: [ticket, ...d.kots],
+            nextKotNumber: d.nextKotNumber + 1,
+            inventory: nextInventory,
+            stockLogs: [...newLogs, ...d.stockLogs].slice(0, 150),
+            orders: d.orders.map((o) =>
+              o.id !== orderId
+                ? o
+                : { ...o, items: o.items.map((i) => ({ ...i, kotSentQty: i.qty })) }
+            ),
+          };
+        });
+
+        return { ok: true, ticket };
+      },
+
+      updateKotStatus(kotId, status) {
+        const now = new Date().toISOString();
+        setData((d) => ({
+          ...d,
+          kots: d.kots.map((k) => (k.id === kotId ? { ...k, status, updatedAt: now } : k)),
+        }));
+      },
+
+      markOrderBilled(orderId) {
+        const order = data.orders.find((o) => o.id === orderId);
+        if (!order) return;
+        setData((d) => ({
+          ...d,
+          orders: d.orders.map((o) => (o.id === orderId && o.status === "OPEN" ? { ...o, status: "BILLED" } : o)),
+          tables: order.tableId
+            ? d.tables.map((t) => (t.id === order.tableId ? { ...t, status: "BILLED" } : t))
+            : d.tables,
+        }));
+      },
+
+      settleOrder(orderId, method) {
+        const order = data.orders.find((o) => o.id === orderId);
+        if (!order) return { ok: false, error: "Order not found." };
+        if (order.items.length === 0) return { ok: false, error: "Add at least one item before billing." };
+
+        const totals = calcTotals(order, data.settings.gstPercent);
+        const bill: Bill = {
+          id: uid("bill"),
+          billNumber: data.nextBillNumber,
+          orderId: order.id,
+          channel: order.channel,
+          tableName: order.tableName,
+          externalOrderId: order.externalOrderId,
+          items: order.items,
+          subtotal: totals.subtotal,
+          discountPercent: order.discountPercent,
+          discountAmount: totals.discountAmount,
+          cgst: totals.cgst,
+          sgst: totals.sgst,
+          total: totals.total,
+          paymentMethod: method,
+          paidAt: new Date().toISOString(),
+          staffName: currentStaff?.name ?? "Cashier",
+        };
+
+        setData((d) => ({
+          ...d,
+          bills: [bill, ...d.bills],
+          nextBillNumber: d.nextBillNumber + 1,
+          orders: d.orders.map((o) => (o.id === orderId ? { ...o, status: "PAID" } : o)),
+          tables: order.tableId
+            ? d.tables.map((t) => (t.id === order.tableId ? { ...t, status: "AVAILABLE" } : t))
+            : d.tables,
+        }));
+
+        return { ok: true, bill };
+      },
+
+      cancelEmptyOrder(orderId) {
+        const order = data.orders.find((o) => o.id === orderId);
+        if (!order || order.items.length > 0) return;
+        setData((d) => ({
+          ...d,
+          orders: d.orders.filter((o) => o.id !== orderId),
+          tables: order.tableId
+            ? d.tables.map((t) => (t.id === order.tableId ? { ...t, status: "AVAILABLE" } : t))
+            : d.tables,
+        }));
+      },
+
+      addStaff(member) {
+        const cleanName = member.name.trim();
+        const cleanPin = member.pin.trim();
+        if (!cleanName) return { ok: false, error: "Staff name is required." };
+        if (!/^\d{4}$/.test(cleanPin)) return { ok: false, error: "PIN must be exactly 4 digits." };
+        if (data.staff.some((s) => s.active && s.pin === cleanPin)) {
+          return { ok: false, error: `PIN ${cleanPin} is already used by another active staff member.` };
+        }
+        setData((d) => ({
+          ...d,
+          staff: [...d.staff, { ...member, id: uid("s"), name: cleanName, pin: cleanPin }],
+        }));
+        return { ok: true };
+      },
+
+      updateStaff(id, patch) {
+        const existing = data.staff.find((s) => s.id === id);
+        if (!existing) return { ok: false, error: "Staff member not found." };
+
+        const nextName = patch.name !== undefined ? patch.name.trim() : existing.name;
+        const nextPin = patch.pin !== undefined ? patch.pin.trim() : existing.pin;
+        const nextRole = patch.role ?? existing.role;
+        const nextActive = patch.active ?? existing.active;
+
+        if (!nextName) return { ok: false, error: "Staff name is required." };
+        if (!/^\d{4}$/.test(nextPin)) return { ok: false, error: "PIN must be exactly 4 digits." };
+        if (nextActive && data.staff.some((s) => s.id !== id && s.active && s.pin === nextPin)) {
+          return { ok: false, error: `PIN ${nextPin} is already used by another active staff member.` };
+        }
+
+        // Prevent locking out the last active Owner / Admin
+        const otherActiveAdmins = data.staff.filter((s) => s.id !== id && s.active && s.role === "ADMIN").length;
+        if (existing.role === "ADMIN" && (!nextActive || nextRole !== "ADMIN") && otherActiveAdmins === 0) {
+          return { ok: false, error: "At least one active Owner / Admin account is required." };
+        }
+
+        setData((d) => ({
+          ...d,
+          staff: d.staff.map((s) =>
+            s.id === id ? { ...s, name: nextName, pin: nextPin, role: nextRole, active: nextActive } : s
+          ),
+        }));
+        return { ok: true };
+      },
+
+      updateSettings(patch) {
+        setData((d) => ({
+          ...d,
+          settings: { ...d.settings, ...patch },
+        }));
+      },
+
+      resetDemoData() {
+        setData(SEED);
+      },
+    };
+  }, [data, ready, staffId, nameTaken]);
+
+  return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
+}
+
+export function useStore(): Store {
+  const s = useContext(Ctx);
+  if (!s) throw new Error("useStore must be used inside <StoreProvider>");
+  return s;
+}

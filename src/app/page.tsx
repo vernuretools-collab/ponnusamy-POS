@@ -1,69 +1,139 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { BackspaceIcon } from "@/components/Icons";
+import { homeFor } from "@/lib/permissions";
+import { useStore } from "@/lib/store";
+import { ROLE_LABEL } from "@/lib/types";
+
+export default function PinLoginPage() {
+  const { ready, currentStaff, staff, settings, login } = useStore();
+  const router = useRouter();
+  const [pin, setPin] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (ready && currentStaff) {
+      router.replace(homeFor(currentStaff.role));
+    }
+  }, [ready, currentStaff, router]);
+
+  function submitPin(nextPin: string) {
+    const matched = login(nextPin);
+    if (matched) {
+      setError("");
+      router.replace(homeFor(matched.role));
+    } else {
+      setError("Invalid PIN. Try again.");
+      setPin("");
+    }
+  }
+
+  function pressDigit(digit: string) {
+    if (pin.length >= 4) return;
+    setError("");
+    const next = pin + digit;
+    setPin(next);
+    if (next.length === 4) {
+      submitPin(next);
+    }
+  }
+
+  function pressBackspace() {
+    setError("");
+    setPin((p) => p.slice(0, -1));
+  }
+
+  function pressClear() {
+    setError("");
+    setPin("");
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center p-4">
+      <div className="w-full max-w-sm bg-white rounded-3xl shadow-xl border border-slate-200 overflow-hidden">
+        {/* Brand Header */}
+        <div className="bg-red-700 text-white px-6 py-6 text-center">
+          <div className="w-14 h-14 mx-auto rounded-2xl bg-white/15 flex items-center justify-center font-black text-3xl text-amber-200 shadow-inner">
+            P
+          </div>
+          <h1 className="mt-3 text-xl font-extrabold tracking-tight">{settings.name}</h1>
+          <p className="text-xs text-red-100 mt-0.5">Enter your 4-digit staff PIN</p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        {/* PIN Dots */}
+        <div className="px-6 pt-6 pb-4">
+          <div className="flex justify-center gap-4 mb-3">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className={`w-4 h-4 rounded-full border-2 transition-all ${
+                  i < pin.length ? "bg-red-700 border-red-700 scale-110" : "border-slate-300 bg-slate-50"
+                }`}
+              />
+            ))}
+          </div>
+          <div className="h-5 text-center text-xs font-semibold text-red-600">{error}</div>
+
+          {/* Touch Keypad */}
+          <div className="grid grid-cols-3 gap-3 mt-2">
+            {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => pressDigit(d)}
+                className="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-red-100 text-2xl font-bold text-slate-900 transition-colors"
+              >
+                {d}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={pressClear}
+              className="h-14 rounded-2xl bg-slate-50 hover:bg-slate-200 text-sm font-bold text-slate-600"
+            >
+              Clear
+            </button>
+            <button
+              type="button"
+              onClick={() => pressDigit("0")}
+              className="h-14 rounded-2xl bg-slate-100 hover:bg-slate-200 active:bg-red-100 text-2xl font-bold text-slate-900 transition-colors"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              onClick={pressBackspace}
+              className="h-14 rounded-2xl bg-slate-50 hover:bg-slate-200 text-slate-600 flex items-center justify-center"
+              aria-label="Backspace"
+            >
+              <BackspaceIcon size={22} />
+            </button>
+          </div>
         </div>
-      </main>
+
+        {/* Quick Demo PINs */}
+        <div className="bg-slate-50 border-t border-slate-200 px-5 py-4">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+            Demo Staff PINs (tap to login)
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {staff
+              .filter((s) => s.active)
+              .map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => submitPin(s.pin)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:border-red-400 text-xs text-slate-700 font-medium shadow-xs"
+                >
+                  <span className="font-bold text-red-700">{s.pin}</span> {ROLE_LABEL[s.role].split(" ")[0]}
+                </button>
+              ))}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
