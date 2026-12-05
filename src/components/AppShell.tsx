@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
   AlertTriangleIcon,
   BarChartIcon,
@@ -55,30 +55,43 @@ export function AppShell({
   const pathname = usePathname();
   const [darkMode, setDarkMode] = useState(false);
   const [showLowStockPopup, setShowLowStockPopup] = useState(false);
-  const prevLowIdsRef = useRef<Set<string> | null>(null);
+  const prevStockMapRef = useRef<Map<string, number> | null>(null);
 
   const canManageInventory = can(currentStaff?.role, "INVENTORY");
-  const lowStockItems = inventory.filter((i) => i.currentStock <= i.minStock);
+  const lowStockItems = useMemo(
+    () => inventory.filter((i) => i.currentStock <= i.minStock),
+    [inventory]
+  );
 
-  // Proactively show stylish Low Stock popup whenever a new ingredient drops below minStock
+  // Proactively pop up stylish LowStockModal whenever any ingredient decreases while at/below minStock
   useEffect(() => {
     if (!ready || !canManageInventory) return;
-    const currentIds = new Set(lowStockItems.map((i) => i.id));
-    if (prevLowIdsRef.current === null) {
-      prevLowIdsRef.current = currentIds;
-      // Show once per session if opening Inventory with low stock items
-      if (currentIds.size > 0 && pathname === "/admin/inventory" && !sessionStorage.getItem("ponnusami-pos:low-stock-seen")) {
+
+    const currentMap = new Map(inventory.map((i) => [i.id, i.currentStock]));
+    if (prevStockMapRef.current === null) {
+      prevStockMapRef.current = currentMap;
+      if (
+        lowStockItems.length > 0 &&
+        pathname === "/admin/inventory" &&
+        !sessionStorage.getItem("ponnusami-pos:low-stock-seen")
+      ) {
         sessionStorage.setItem("ponnusami-pos:low-stock-seen", "1");
         setShowLowStockPopup(true);
       }
       return;
     }
-    const newlyLow = lowStockItems.some((i) => !prevLowIdsRef.current!.has(i.id));
-    prevLowIdsRef.current = currentIds;
-    if (newlyLow) {
+
+    const droppedIntoOrWithinLow = inventory.some((item) => {
+      const prevQty = prevStockMapRef.current!.get(item.id);
+      if (prevQty === undefined) return item.currentStock <= item.minStock;
+      return item.currentStock < prevQty && item.currentStock <= item.minStock;
+    });
+
+    prevStockMapRef.current = currentMap;
+    if (droppedIntoOrWithinLow) {
       setShowLowStockPopup(true);
     }
-  }, [inventory, ready, canManageInventory, pathname, lowStockItems]);
+  }, [inventory, ready, canManageInventory, pathname, lowStockItems.length]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("ponnusami_theme");
