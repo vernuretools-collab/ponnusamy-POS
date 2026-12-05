@@ -7,6 +7,7 @@ import { DishImage } from "@/components/DishImage";
 import {
   AlertTriangleIcon,
   ArrowLeftIcon,
+  ArrowRightLeftIcon,
   CheckIcon,
   CloseIcon,
   MinusIcon,
@@ -48,6 +49,8 @@ function OrderPageInner() {
   const router = useRouter();
   const {
     orders,
+    zones,
+    tables,
     categories,
     menu,
     inventory,
@@ -60,6 +63,7 @@ function OrderPageInner() {
     setOrderDiscount,
     sendKot,
     markOrderBilled,
+    transferTable,
     settleOrder,
     cancelEmptyOrder,
   } = useStore();
@@ -68,8 +72,15 @@ function OrderPageInner() {
   const [search, setSearch] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
   const [toast, setToast] = useState<{ text: string; kind: "ok" | "error" } | null>(null);
+  const [showTransferModal, setShowTransferModal] = useState(false);
   const [showBillModal, setShowBillModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("UPI");
+  const [isSplitMode, setIsSplitMode] = useState(false);
+  const [splitAmounts, setSplitAmounts] = useState<Record<PaymentMethod, string>>({
+    UPI: "",
+    CASH: "",
+    CARD: "",
+  });
   const [settledBill, setSettledBill] = useState<Bill | null>(null);
 
   const order = orders.find((o) => o.id === params.id);
@@ -157,11 +168,36 @@ function OrderPageInner() {
       return;
     }
     markOrderBilled(order.id);
+    setIsSplitMode(false);
+    setSplitAmounts({ UPI: "", CASH: "", CARD: "" });
     setShowBillModal(true);
   }
 
+  function handleTransferTo(targetTableId: string) {
+    if (!order) return;
+    const res = transferTable(order.id, targetTableId);
+    setShowTransferModal(false);
+    if (res.ok && res.tableName) {
+      flash(`Transferred Order #${order.orderNumber} to Table ${res.tableName}`, "ok");
+    } else {
+      flash(res.error ?? "Could not transfer table", "error");
+    }
+  }
+
+  const splitParsed: Record<PaymentMethod, number> = {
+    UPI: Math.max(0, Math.round(Number(splitAmounts.UPI) || 0)),
+    CASH: Math.max(0, Math.round(Number(splitAmounts.CASH) || 0)),
+    CARD: Math.max(0, Math.round(Number(splitAmounts.CARD) || 0)),
+  };
+  const splitSum = splitParsed.UPI + splitParsed.CASH + splitParsed.CARD;
+  const splitRemaining = totals.total - splitSum;
+
   function handleSettle() {
     if (!order) return;
+    if (isSplitMode && splitRemaining !== 0) {
+      flash(`Split total (₹${splitSum}) must equal ₹${totals.total}`, "error");
+      return;
+    }
     // Auto-send any unsent items to KOT before settling if needed
     if (pendingKotCount > 0) {
       const kotRes = sendKot(order.id);
@@ -171,11 +207,11 @@ function OrderPageInner() {
         return;
       }
     }
-    const res = settleOrder(order.id, paymentMethod);
+    const res = settleOrder(order.id, paymentMethod, isSplitMode ? splitParsed : undefined);
     if (res.ok && res.bill) {
       setSettledBill(res.bill);
     } else {
-      flash(res.error ?? "Could not settle bill");
+      flash(res.error ?? "Could not settle bill", "error");
     }
   }
 
@@ -199,7 +235,12 @@ function OrderPageInner() {
         ? `<div class="row"><span>Discount (${order.discountPercent}%)</span><span>-Rs.${totals.discountAmount}</span></div>`
         : "";
     const fssaiHtml = settings.fssai ? `<div class="center sub">FSSAI: ${escapeHtml(settings.fssai)}</div>` : "";
-    const paidHtml = settledBill ? `<div class="sub" style="margin-top:4px;">Paid via: ${settledBill.paymentMethod}</div>` : "";
+    const paidLabel = settledBill?.paymentSplit
+      ? Object.entries(settledBill.paymentSplit)
+          .map(([m, amt]) => `${m} Rs.${amt}`)
+          .join(" + ")
+      : settledBill?.paymentMethod;
+    const paidHtml = settledBill ? `<div class="sub" style="margin-top:4px;">Paid via: ${escapeHtml(paidLabel ?? "")}</div>` : "";
 
     printThermalHtml(
       `
@@ -253,22 +294,35 @@ function OrderPageInner() {
           </div>
         </div>
 
-        {toast && (
-          <div
-            className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-lg ${
-              toast.kind === "error"
-                ? "bg-red-600 text-white"
-                : "bg-zinc-900 dark:bg-emerald-600 text-white"
-            }`}
-          >
-            {toast.kind === "error" ? (
-              <AlertTriangleIcon size={15} className="shrink-0" />
-            ) : (
-              <CheckIcon size={14} className="text-emerald-300 shrink-0" />
-            )}
-            <span>{toast.text}</span>
-          </div>
-        )}
+        <div className="flex items-center gap-2">
+          {order.channel === "DINE_IN" && order.status !== "PAID" && order.status !== "CANCELLED" && (
+            <button
+              type="button"
+              onClick={() => setShowTransferModal(true)}
+              className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200/90 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-white/10 text-zinc-800 dark:text-zinc-100 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all"
+            >
+              <ArrowRightLeftIcon size={14} />
+              <span>Transfer Table</span>
+            </button>
+          )}
+
+          {toast && (
+            <div
+              className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-2 shadow-lg ${
+                toast.kind === "error"
+                  ? "bg-red-600 text-white"
+                  : "bg-zinc-900 dark:bg-emerald-600 text-white"
+              }`}
+            >
+              {toast.kind === "error" ? (
+                <AlertTriangleIcon size={15} className="shrink-0" />
+              ) : (
+                <CheckIcon size={14} className="text-emerald-300 shrink-0" />
+              )}
+              <span>{toast.text}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Main 2-Column POS Layout */}
@@ -616,14 +670,17 @@ function OrderPageInner() {
                 <>
                   <div>
                     <div className="text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-2">Payment Method</div>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-4 gap-2">
                       {(["UPI", "CASH", "CARD"] as PaymentMethod[]).map((m) => (
                         <button
                           key={m}
                           type="button"
-                          onClick={() => setPaymentMethod(m)}
-                          className={`py-2.5 rounded-xl border-2 text-sm font-extrabold transition-all ${
-                            paymentMethod === m
+                          onClick={() => {
+                            setIsSplitMode(false);
+                            setPaymentMethod(m);
+                          }}
+                          className={`py-2.5 rounded-xl border-2 text-xs sm:text-sm font-extrabold transition-all ${
+                            !isSplitMode && paymentMethod === m
                               ? "border-red-600 bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300"
                               : "border-zinc-200 dark:border-white/10 bg-white dark:bg-[#181a20] text-zinc-700 dark:text-zinc-200 hover:border-zinc-300"
                           }`}
@@ -631,7 +688,70 @@ function OrderPageInner() {
                           {m}
                         </button>
                       ))}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsSplitMode(true);
+                          if (!splitAmounts.UPI && !splitAmounts.CASH && !splitAmounts.CARD) {
+                            const half = Math.floor(totals.total / 2);
+                            setSplitAmounts({
+                              CASH: String(half),
+                              UPI: String(totals.total - half),
+                              CARD: "",
+                            });
+                          }
+                        }}
+                        className={`py-2.5 rounded-xl border-2 text-xs sm:text-sm font-extrabold transition-all ${
+                          isSplitMode
+                            ? "border-red-600 bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300"
+                            : "border-zinc-200 dark:border-white/10 bg-white dark:bg-[#181a20] text-zinc-700 dark:text-zinc-200 hover:border-zinc-300"
+                        }`}
+                      >
+                        SPLIT
+                      </button>
                     </div>
+
+                    {isSplitMode && (
+                      <div className="mt-3 p-3 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10 space-y-2.5">
+                        <div className="grid grid-cols-3 gap-2">
+                          {(["CASH", "UPI", "CARD"] as PaymentMethod[]).map((m) => (
+                            <div key={m}>
+                              <label className="block text-[11px] font-bold text-zinc-500 dark:text-zinc-400 mb-1">
+                                {m} (₹)
+                              </label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={splitAmounts[m]}
+                                onChange={(e) =>
+                                  setSplitAmounts((prev) => ({ ...prev, [m]: e.target.value }))
+                                }
+                                placeholder="0"
+                                className="w-full px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 text-sm font-bold text-zinc-900 dark:text-zinc-50 tabular-nums focus:outline-none focus:border-red-500"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex items-center justify-between text-xs font-bold">
+                          <span className="text-zinc-500 dark:text-zinc-400">
+                            Entered: ₹{splitSum} / ₹{totals.total}
+                          </span>
+                          <span
+                            className={
+                              splitRemaining === 0
+                                ? "text-emerald-600 dark:text-emerald-400"
+                                : "text-red-600 dark:text-red-400"
+                            }
+                          >
+                            {splitRemaining === 0
+                              ? "Balanced"
+                              : splitRemaining > 0
+                                ? `₹${splitRemaining} left`
+                                : `₹${Math.abs(splitRemaining)} over`}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex gap-2 pt-1">
@@ -645,11 +765,12 @@ function OrderPageInner() {
                     </button>
                     <button
                       type="button"
+                      disabled={isSplitMode && splitRemaining !== 0}
                       onClick={handleSettle}
-                      className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                      className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-xs transition-all"
                     >
                       <CheckIcon size={16} />
-                      <span>Mark Paid ({paymentMethod})</span>
+                      <span>Mark Paid ({isSplitMode ? "Split" : paymentMethod})</span>
                     </button>
                   </div>
                 </>
@@ -658,7 +779,13 @@ function OrderPageInner() {
                   <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
                     <CheckIcon size={16} />
                     <span>
-                      Paid ₹{settledBill.total} via {settledBill.paymentMethod}. Table is now available.
+                      Paid ₹{settledBill.total} via{" "}
+                      {settledBill.paymentSplit
+                        ? Object.entries(settledBill.paymentSplit)
+                            .map(([m, amt]) => `${m} ₹${amt}`)
+                            .join(" + ")
+                        : settledBill.paymentMethod}
+                      . Table is now available.
                     </span>
                   </div>
                   <div className="flex gap-2">
@@ -678,6 +805,67 @@ function OrderPageInner() {
                       Done
                     </button>
                   </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Transfer Table Modal */}
+      {showTransferModal && (
+        <div className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden">
+            <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between">
+              <div>
+                <h2 className="text-lg font-extrabold tracking-tight">Transfer {orderTitle}</h2>
+                <p className="text-xs text-zinc-300">Pick an available table to move Order #{order.orderNumber} &amp; active KOTs</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTransferModal(false)}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+                aria-label="Close"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+
+            <div className="p-5 max-h-[65vh] overflow-y-auto space-y-4">
+              {zones.map((zone) => {
+                const avail = tables
+                  .filter((t) => t.zoneId === zone.id && t.status === "AVAILABLE")
+                  .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+                if (avail.length === 0) return null;
+                return (
+                  <div key={zone.id}>
+                    <div className="flex items-center gap-2 mb-2">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: zone.color }} />
+                      <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                        {zone.name}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      {avail.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => handleTransferTo(t.id)}
+                          className="p-3 rounded-xl border border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 text-left transition-colors"
+                        >
+                          <div className="font-extrabold text-sm text-zinc-900 dark:text-zinc-50">{t.name}</div>
+                          <div className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                            {t.seats} seats
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+              {tables.filter((t) => t.status === "AVAILABLE").length === 0 && (
+                <div className="text-center py-8 text-sm text-zinc-500">
+                  No available tables to transfer to right now.
                 </div>
               )}
             </div>

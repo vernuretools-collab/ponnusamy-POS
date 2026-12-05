@@ -326,6 +326,17 @@ export function BellOffIcon({ size, ...props }: IconProps) {
   );
 }
 
+export function ArrowRightLeftIcon({ size, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="m16 3 4 4-4 4" />
+      <path d="M20 7H4" />
+      <path d="m8 21-4-4 4-4" />
+      <path d="M4 17h16" />
+    </svg>
+  );
+}
+
 /** Standard Indian FSSAI-style Veg / Non-Veg indicator icon */
 export function VegBadge({ isVeg }: { isVeg: boolean }) {
   const color = isVeg ? "#15803D" : "#B91C1C";

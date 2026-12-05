@@ -118,6 +118,7 @@ export interface Bill {
   sgst: number;
   total: number;
   paymentMethod: PaymentMethod;
+  paymentSplit?: Partial<Record<PaymentMethod, number>>;
   paidAt: string;
   staffName: string;
 }

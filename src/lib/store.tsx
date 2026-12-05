@@ -113,7 +113,12 @@ interface Store extends Data {
   sendKot: (orderId: string) => { ok: boolean; ticket?: KotTicket; error?: string };
   updateKotStatus: (kotId: string, status: KotStatus) => void;
   markOrderBilled: (orderId: string) => void;
-  settleOrder: (orderId: string, method: PaymentMethod) => { ok: boolean; bill?: Bill; error?: string };
+  transferTable: (orderId: string, targetTableId: string) => { ok: boolean; tableName?: string; error?: string };
+  settleOrder: (
+    orderId: string,
+    method: PaymentMethod,
+    paymentSplit?: Partial<Record<PaymentMethod, number>>
+  ) => { ok: boolean; bill?: Bill; error?: string };
   cancelEmptyOrder: (orderId: string) => void;
   importOnlineOrder: (order: Order, kot: KotTicket) => void;
 
@@ -751,12 +756,74 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
       },
 
-      settleOrder(orderId, method) {
+      transferTable(orderId, targetTableId) {
+        const order = data.orders.find((o) => o.id === orderId);
+        if (!order) return { ok: false, error: "Order not found." };
+        if (order.channel !== "DINE_IN" || !order.tableId) {
+          return { ok: false, error: "Only dine-in table orders can be transferred." };
+        }
+        if (order.status === "PAID" || order.status === "CANCELLED") {
+          return { ok: false, error: "Closed orders cannot be transferred." };
+        }
+        if (order.tableId === targetTableId) {
+          return { ok: false, error: "Order is already on this table." };
+        }
+        const target = data.tables.find((t) => t.id === targetTableId);
+        if (!target) return { ok: false, error: "Target table not found." };
+        if (target.status !== "AVAILABLE") {
+          return { ok: false, error: `Table ${target.name} is not available.` };
+        }
+
+        const oldTableId = order.tableId;
+        const nextStatus = order.status === "BILLED" ? "BILLED" : "OCCUPIED";
+        const now = new Date().toISOString();
+
+        setData((d) => ({
+          ...d,
+          tables: d.tables.map((t) => {
+            if (t.id === oldTableId) return { ...t, status: "AVAILABLE" };
+            if (t.id === target.id) return { ...t, status: nextStatus };
+            return t;
+          }),
+          orders: d.orders.map((o) =>
+            o.id === orderId ? { ...o, tableId: target.id, tableName: target.name } : o
+          ),
+          kots: d.kots.map((k) =>
+            k.orderId === orderId && k.status !== "SERVED"
+              ? { ...k, tableName: target.name, updatedAt: now }
+              : k
+          ),
+        }));
+
+        return { ok: true, tableName: target.name };
+      },
+
+      settleOrder(orderId, method, paymentSplit) {
         const order = data.orders.find((o) => o.id === orderId);
         if (!order) return { ok: false, error: "Order not found." };
         if (order.items.length === 0) return { ok: false, error: "Add at least one item before billing." };
 
         const totals = calcTotals(order, data.settings.gstPercent);
+        let cleanSplit: Partial<Record<PaymentMethod, number>> | undefined;
+        let primaryMethod: PaymentMethod = method;
+
+        if (paymentSplit) {
+          const entries = (Object.entries(paymentSplit) as [PaymentMethod, number][])
+            .map(([k, v]) => [k, Math.max(0, Math.round(Number(v) || 0))] as [PaymentMethod, number])
+            .filter(([, v]) => v > 0);
+          const sum = entries.reduce((s, [, v]) => s + v, 0);
+          if (sum !== totals.total) {
+            return { ok: false, error: `Split amounts (₹${sum}) must equal Total (₹${totals.total}).` };
+          }
+          if (entries.length > 1) {
+            cleanSplit = Object.fromEntries(entries);
+            entries.sort((a, b) => b[1] - a[1]);
+            primaryMethod = entries[0][0];
+          } else if (entries.length === 1) {
+            primaryMethod = entries[0][0];
+          }
+        }
+
         const bill: Bill = {
           id: uid("bill"),
           billNumber: data.nextBillNumber,
@@ -771,7 +838,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           cgst: totals.cgst,
           sgst: totals.sgst,
           total: totals.total,
-          paymentMethod: method,
+          paymentMethod: primaryMethod,
+          paymentSplit: cleanSplit,
           paidAt: new Date().toISOString(),
           staffName: currentStaff?.name ?? "Cashier",
         };

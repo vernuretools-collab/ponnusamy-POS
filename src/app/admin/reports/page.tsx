@@ -57,15 +57,24 @@ export default function ReportsPage() {
   const avgBill = totalBills > 0 ? Math.round(totalRevenue / totalBills) : 0;
   const totalGst = Number(filteredBills.reduce((s, b) => s + b.cgst + b.sgst, 0).toFixed(2));
 
-  // Payment breakdown
+  // Payment breakdown (supports split payments across Cash + UPI + Card)
   const payTotals: Record<PaymentMethod, { amount: number; count: number }> = {
     UPI: { amount: 0, count: 0 },
     CASH: { amount: 0, count: 0 },
     CARD: { amount: 0, count: 0 },
   };
   for (const b of filteredBills) {
-    payTotals[b.paymentMethod].amount += b.total;
-    payTotals[b.paymentMethod].count += 1;
+    if (b.paymentSplit) {
+      for (const [method, amt] of Object.entries(b.paymentSplit) as [PaymentMethod, number][]) {
+        if (amt > 0 && payTotals[method]) {
+          payTotals[method].amount += amt;
+          payTotals[method].count += 1;
+        }
+      }
+    } else {
+      payTotals[b.paymentMethod].amount += b.total;
+      payTotals[b.paymentMethod].count += 1;
+    }
   }
 
   // Channel breakdown
