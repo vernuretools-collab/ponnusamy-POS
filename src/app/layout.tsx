@@ -26,8 +26,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${jakartaSans.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col bg-[#f6f5f1] dark:bg-[#0f1115] text-zinc-900 dark:text-zinc-100 selection:bg-red-100 selection:text-red-900 transition-colors duration-200">
+    <html lang="en" suppressHydrationWarning className={`${jakartaSans.variable} h-full antialiased`}>
+      <body
+        suppressHydrationWarning
+        className="min-h-full flex flex-col bg-[#f6f5f1] dark:bg-[#0f1115] text-zinc-900 dark:text-zinc-100 selection:bg-red-100 selection:text-red-900 transition-colors duration-200"
+      >
         <StoreProvider>{children}</StoreProvider>
         <ServiceWorkerRegister />
       </body>

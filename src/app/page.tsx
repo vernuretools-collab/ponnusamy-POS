@@ -2,16 +2,17 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { BackspaceIcon } from "@/components/Icons";
+import { BackspaceIcon, BookOpenIcon, CloseIcon } from "@/components/Icons";
 import { homeFor } from "@/lib/permissions";
 import { useStore } from "@/lib/store";
 import { ROLE_LABEL } from "@/lib/types";
 
 export default function PinLoginPage() {
-  const { ready, currentStaff, staff, settings, login } = useStore();
+  const { ready, currentStaff, staff, tables, settings, login } = useStore();
   const router = useRouter();
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
+  const [showTablePicker, setShowTablePicker] = useState(false);
 
   useEffect(() => {
     if (ready && currentStaff) {
@@ -136,8 +137,55 @@ export default function PinLoginPage() {
                 </button>
               ))}
           </div>
+          <div className="mt-3 pt-3 border-t border-zinc-200/80">
+            <button
+              type="button"
+              onClick={() => setShowTablePicker(true)}
+              className="w-full py-2.5 px-3 rounded-xl bg-white border border-zinc-200/90 hover:border-red-300 hover:bg-red-50/50 active:scale-[0.98] text-xs font-extrabold text-zinc-800 flex items-center justify-center gap-2 shadow-2xs transition-all"
+            >
+              <BookOpenIcon size={15} className="text-red-700" />
+              <span>Open Customer Table Menu (No PIN)</span>
+            </button>
+          </div>
         </div>
       </div>
+
+      {/* Customer Table Tablet Picker Modal */}
+      {showTablePicker && (
+        <div className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in">
+          <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-zinc-200 overflow-hidden pos-modal-in">
+            <div className="px-5 py-4 bg-red-700 text-white flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-extrabold">Launch Customer Table Menu</h2>
+                <p className="text-xs text-red-100">Pick which dining table this tablet belongs to</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowTablePicker(false)}
+                className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
+                aria-label="Close"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+            <div className="p-4 max-h-[60vh] overflow-y-auto grid grid-cols-3 sm:grid-cols-4 gap-2">
+              {[...tables]
+                .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }))
+                .map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => router.push(`/table-menu/${t.id}`)}
+                    className="py-3 px-2 rounded-xl bg-zinc-50 hover:bg-red-50 border border-zinc-200 hover:border-red-300 text-center transition-colors"
+                  >
+                    <div className="font-extrabold text-sm text-zinc-900">{t.name}</div>
+                    <div className="text-[11px] text-zinc-500">{t.seats} seats</div>
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
