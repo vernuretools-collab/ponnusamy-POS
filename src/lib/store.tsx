@@ -34,6 +34,8 @@ import type {
   RestaurantSettings,
   Staff,
   StockLog,
+  WaiterCall,
+  WaiterCallReason,
   Zone,
 } from "./types";
 
@@ -61,6 +63,7 @@ const SEED: Data = {
 
 const DATA_KEY = "ponnusami-pos:data:v2";
 const OFFLINE_BASE_KEY = "ponnusami-pos:offline-base:v1";
+const WAITER_CALLS_KEY = "ponnusami-pos:waiter-calls:v1";
 const SESSION_KEY = "ponnusami-pos:session";
 
 export const uid = (p: string) => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -127,6 +130,11 @@ interface Store extends Data {
   updateStaff: (id: string, patch: Partial<Omit<Staff, "id">>) => { ok: boolean; error?: string };
   updateSettings: (patch: Partial<RestaurantSettings>) => void;
 
+  // Live Customer Table Tablet -> Waiter Call Bell
+  waiterCalls: WaiterCall[];
+  callWaiter: (tableId: string, reason?: WaiterCallReason) => WaiterCall | null;
+  dismissWaiterCall: (callId: string) => void;
+
   resetDemoData: () => void;
 }
 
@@ -138,12 +146,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(isSupabaseConfigured ? "syncing" : "local");
   const [pendingOfflineSync, setPendingOfflineSync] = useState(false);
+  const [waiterCalls, setWaiterCalls] = useState<WaiterCall[]>([]);
 
   const prevDataRef = useRef<Data | null>(null);
   const lastRemoteRef = useRef<Data | null>(null);
   const latestDataRef = useRef<Data>(SEED);
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const inFlightWritesRef = useRef(0);
+  const callChannelRef = useRef<ReturnType<NonNullable<ReturnType<typeof getSupabaseClient>>["channel"]> | null>(null);
 
   const readOfflineBase = (): Data | null => {
     try {
@@ -376,6 +386,74 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [data.tables]
   );
 
+  // Sync live Customer "Call Waiter" alerts across devices (Supabase Realtime Broadcast) + tabs (localStorage)
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(WAITER_CALLS_KEY);
+      if (raw) setWaiterCalls(JSON.parse(raw) as WaiterCall[]);
+    } catch {
+      /* ignore */
+    }
+
+    const onCallStorage = (e: StorageEvent) => {
+      if (e.key === WAITER_CALLS_KEY && e.newValue) {
+        try {
+          setWaiterCalls(JSON.parse(e.newValue) as WaiterCall[]);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+    window.addEventListener("storage", onCallStorage);
+
+    const client = getSupabaseClient();
+    if (!client) {
+      return () => window.removeEventListener("storage", onCallStorage);
+    }
+
+    const callChannel = client.channel("ponnusami-pos-calls", {
+      config: { broadcast: { self: false } },
+    });
+
+    callChannel.on("broadcast", { event: "call_waiter" }, ({ payload }) => {
+      const incoming = payload as WaiterCall;
+      if (!incoming?.id) return;
+      setWaiterCalls((prev) => {
+        if (prev.some((c) => c.id === incoming.id)) return prev;
+        const next = [incoming, ...prev.filter((c) => !(c.tableId === incoming.tableId && c.reason === incoming.reason))];
+        try {
+          localStorage.setItem(WAITER_CALLS_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+    });
+
+    callChannel.on("broadcast", { event: "dismiss_call" }, ({ payload }) => {
+      const { callId } = payload as { callId?: string };
+      if (!callId) return;
+      setWaiterCalls((prev) => {
+        const next = prev.filter((c) => c.id !== callId);
+        try {
+          localStorage.setItem(WAITER_CALLS_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+    });
+
+    callChannel.subscribe();
+    callChannelRef.current = callChannel;
+
+    return () => {
+      window.removeEventListener("storage", onCallStorage);
+      callChannelRef.current = null;
+      void client.removeChannel(callChannel);
+    };
+  }, []);
+
   const store = useMemo<Store>(() => {
     const currentStaff = data.staff.find((s) => s.id === staffId && s.active) ?? null;
     const patchTables = (fn: (t: DiningTable) => DiningTable) =>
@@ -386,6 +464,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       ready,
       syncStatus,
       pendingOfflineSync,
+      waiterCalls,
       currentStaff,
 
       login(pin) {
@@ -934,11 +1013,59 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }));
       },
 
+      callWaiter(tableId, reason = "WAITER") {
+        const table = data.tables.find((t) => t.id === tableId);
+        if (!table) return null;
+        const call: WaiterCall = {
+          id: uid("call"),
+          tableId: table.id,
+          tableName: table.name,
+          reason,
+          createdAt: new Date().toISOString(),
+        };
+        setWaiterCalls((prev) => {
+          const next = [call, ...prev.filter((c) => !(c.tableId === table.id && c.reason === reason))];
+          try {
+            localStorage.setItem(WAITER_CALLS_KEY, JSON.stringify(next));
+          } catch {
+            /* ignore */
+          }
+          return next;
+        });
+        if (callChannelRef.current) {
+          void callChannelRef.current.send({
+            type: "broadcast",
+            event: "call_waiter",
+            payload: call,
+          });
+        }
+        return call;
+      },
+
+      dismissWaiterCall(callId) {
+        setWaiterCalls((prev) => {
+          const next = prev.filter((c) => c.id !== callId);
+          try {
+            localStorage.setItem(WAITER_CALLS_KEY, JSON.stringify(next));
+          } catch {
+            /* ignore */
+          }
+          return next;
+        });
+        if (callChannelRef.current) {
+          void callChannelRef.current.send({
+            type: "broadcast",
+            event: "dismiss_call",
+            payload: { callId },
+          });
+        }
+      },
+
       resetDemoData() {
         setData(SEED);
       },
     };
-  }, [data, ready, syncStatus, pendingOfflineSync, staffId, nameTaken]);
+  }, [data, ready, syncStatus, pendingOfflineSync, waiterCalls, staffId, nameTaken]);
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>;
 }

@@ -75,3 +75,19 @@ export function playOrderReadyChime(): void {
     /* ignore audio errors */
   }
 }
+
+/** Distinct double service-bell chime when a dine-in customer taps "Call Waiter" on a table tablet. */
+export function playWaiterCallBell(): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    // First ding-dong
+    playTone(ctx, 987.77, 0.0, 0.24, 0.26, "triangle");  // B5
+    playTone(ctx, 1318.51, 0.14, 0.32, 0.28, "triangle"); // E6
+    // Second gentle ding-dong
+    playTone(ctx, 987.77, 0.42, 0.24, 0.22, "triangle");  // B5
+    playTone(ctx, 1318.51, 0.56, 0.42, 0.26, "triangle"); // E6
+  } catch {
+    /* ignore audio errors */
+  }
+}

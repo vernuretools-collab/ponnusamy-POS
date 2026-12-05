@@ -7,9 +7,15 @@ import { AppShell } from "@/components/AppShell";
 import { BellIcon, BellOffIcon, CloseIcon, SettingsIcon, ShoppingBagIcon, TruckIcon, UsersIcon } from "@/components/Icons";
 import { TableVisual } from "@/components/TableVisual";
 import { can } from "@/lib/permissions";
-import { playOrderReadyChime, unlockAudio } from "@/lib/sound";
+import { playOrderReadyChime, playWaiterCallBell, unlockAudio } from "@/lib/sound";
 import { calcTotals, useStore } from "@/lib/store";
-import type { DiningTable, OrderChannel, TableStatus, Zone } from "@/lib/types";
+import type { DiningTable, OrderChannel, TableStatus, WaiterCallReason, Zone } from "@/lib/types";
+
+const CALL_REASON_TEXT: Record<WaiterCallReason, string> = {
+  WAITER: "Calling Waiter",
+  WATER: "Needs Water",
+  BILL: "Requested Bill",
+};
 
 const STATUS_STYLE: Record<
   TableStatus,
@@ -51,7 +57,19 @@ const STATUS_STYLE: Record<
 const WAITER_SOUND_KEY = "ponnusami-pos:waiter-sound";
 
 export default function TablesPage() {
-  const { ready, zones, tables, orders, kots, settings, currentStaff, openTableOrder, createQuickOrder } = useStore();
+  const {
+    ready,
+    zones,
+    tables,
+    orders,
+    kots,
+    waiterCalls,
+    settings,
+    currentStaff,
+    openTableOrder,
+    createQuickOrder,
+    dismissWaiterCall,
+  } = useStore();
   const router = useRouter();
   const [selectedZone, setSelectedZone] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<TableStatus | "ALL">("ALL");
@@ -59,6 +77,7 @@ export default function TablesPage() {
   const [externalId, setExternalId] = useState("");
   const [readySoundEnabled, setReadySoundEnabled] = useState(true);
   const seenReadyKotIdsRef = useRef<Set<string> | null>(null);
+  const seenCallIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     try {
@@ -84,6 +103,22 @@ export default function TablesPage() {
   }, [kots, ready, readySoundEnabled]);
 
   const readyOrderIds = new Set(kots.filter((k) => k.status === "READY").map((k) => k.orderId));
+
+  // Ring Waiter Call Bell whenever a dine-in customer taps "Call Waiter" on a table tablet
+  useEffect(() => {
+    if (!ready) return;
+    if (seenCallIdsRef.current === null) {
+      seenCallIdsRef.current = new Set(waiterCalls.map((c) => c.id));
+      return;
+    }
+    const newlyCalling = waiterCalls.filter((c) => !seenCallIdsRef.current!.has(c.id));
+    seenCallIdsRef.current = new Set(waiterCalls.map((c) => c.id));
+    if (newlyCalling.length > 0 && readySoundEnabled) {
+      playWaiterCallBell();
+    }
+  }, [waiterCalls, ready, readySoundEnabled]);
+
+  const callByTableId = new Map(waiterCalls.map((c) => [c.tableId, c]));
 
   function toggleReadySound() {
     unlockAudio();
@@ -153,6 +188,7 @@ export default function TablesPage() {
     const runningTotal = runningOrder ? calcTotals(runningOrder, settings.gstPercent).total : 0;
     const itemCount = runningOrder ? runningOrder.items.reduce((s, i) => s + i.qty, 0) : 0;
     const hasReadyFood = Boolean(runningOrder && readyOrderIds.has(runningOrder.id));
+    const activeCall = callByTableId.get(table.id);
 
     return (
       <button
@@ -188,7 +224,12 @@ export default function TablesPage() {
 
         {/* Bottom Status & Running Total */}
         <div className="mt-2 pt-2.5 border-t border-zinc-900/5 dark:border-white/5 flex items-center justify-between gap-2">
-          {hasReadyFood ? (
+          {activeCall ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-red-600 text-white shadow-xs animate-pulse">
+              <BellIcon size={11} />
+              <span>{CALL_REASON_TEXT[activeCall.reason]}</span>
+            </span>
+          ) : hasReadyFood ? (
             <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-600 text-white shadow-xs animate-pulse">
               <BellIcon size={11} />
               <span>Food Ready</span>
@@ -232,6 +273,51 @@ export default function TablesPage() {
 
   return (
     <AppShell requiredPerm="TAKE_ORDER">
+      {/* Live Customer "Call Waiter" Notification Bar */}
+      {waiterCalls.length > 0 && (
+        <div className="mb-5 space-y-2 pos-modal-in">
+          {waiterCalls.map((call) => (
+            <div
+              key={call.id}
+              className="px-4 py-3 rounded-2xl bg-red-700 text-white shadow-md flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+                  <BellIcon size={18} className="animate-pulse" />
+                </span>
+                <div>
+                  <div className="font-extrabold text-sm sm:text-base leading-tight">
+                    Table {call.tableName} — {CALL_REASON_TEXT[call.reason]}
+                  </div>
+                  <div className="text-xs text-red-100">
+                    Called at {new Date(call.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    dismissWaiterCall(call.id);
+                    handleTableClick(call.tableId);
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-white text-red-700 hover:bg-red-50 text-xs font-extrabold transition-colors"
+                >
+                  Open Table
+                </button>
+                <button
+                  type="button"
+                  onClick={() => dismissWaiterCall(call.id)}
+                  className="px-3.5 py-2 rounded-xl bg-red-900/70 hover:bg-red-900 text-white text-xs font-bold transition-colors"
+                >
+                  Attended
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Header Row */}
       <div className="flex flex-wrap items-end justify-between gap-4 mb-5">
         <div>

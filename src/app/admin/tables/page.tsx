@@ -282,7 +282,15 @@ export default function AdminTablesPage() {
                   )}
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-100">
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-zinc-100 dark:border-white/10">
+                  <a
+                    href={`/table-menu/${t.id}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-xs font-bold text-white"
+                  >
+                    Tablet Menu
+                  </a>
                   <button
                     type="button"
                     onClick={() => openEdit(t)}

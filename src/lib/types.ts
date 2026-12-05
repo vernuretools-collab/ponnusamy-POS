@@ -160,3 +160,13 @@ export interface StockLog {
   createdAt: string;
   staffName: string;
 }
+
+export type WaiterCallReason = "WAITER" | "WATER" | "BILL";
+
+export interface WaiterCall {
+  id: string;
+  tableId: string;
+  tableName: string;
+  reason: WaiterCallReason;
+  createdAt: string;
+}
