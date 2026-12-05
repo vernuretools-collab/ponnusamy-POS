@@ -10,6 +10,7 @@ import {
   ArrowRightLeftIcon,
   CheckIcon,
   CloseIcon,
+  MessageCircleIcon,
   MinusIcon,
   PlusIcon,
   PrinterIcon,
@@ -22,6 +23,7 @@ import { can } from "@/lib/permissions";
 import { escapeHtml, printThermalHtml } from "@/lib/print";
 import { calcTotals, useStore } from "@/lib/store";
 import type { Bill, OrderChannel, PaymentMethod } from "@/lib/types";
+import { buildWhatsAppBillUrl } from "@/lib/whatsapp";
 
 const CHANNEL_LABEL: Record<OrderChannel, string> = {
   DINE_IN: "Dine-in",
@@ -82,6 +84,7 @@ function OrderPageInner() {
     CARD: "",
   });
   const [settledBill, setSettledBill] = useState<Bill | null>(null);
+  const [customerPhone, setCustomerPhone] = useState("");
 
   const order = orders.find((o) => o.id === params.id);
 
@@ -170,6 +173,7 @@ function OrderPageInner() {
     markOrderBilled(order.id);
     setIsSplitMode(false);
     setSplitAmounts({ UPI: "", CASH: "", CARD: "" });
+    setCustomerPhone("");
     setShowBillModal(true);
   }
 
@@ -788,6 +792,42 @@ function OrderPageInner() {
                       . Table is now available.
                     </span>
                   </div>
+
+                  {/* Free 1-Tap WhatsApp Digital Receipt */}
+                  <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10 space-y-2">
+                    <label className="block text-[11px] font-bold text-zinc-600 dark:text-zinc-400">
+                      Send Free WhatsApp Receipt (Optional)
+                    </label>
+                    <div className="flex gap-2">
+                      <div className="relative flex-1">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-zinc-400">
+                          +91
+                        </span>
+                        <input
+                          type="tel"
+                          inputMode="numeric"
+                          maxLength={13}
+                          value={customerPhone}
+                          onChange={(e) => setCustomerPhone(e.target.value)}
+                          placeholder="Customer mobile number"
+                          className="w-full pl-10 pr-3 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 text-sm font-semibold text-zinc-900 dark:text-zinc-50 placeholder:text-zinc-400 focus:outline-none focus:border-emerald-600 tabular-nums"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={customerPhone.replace(/\D/g, "").length < 10}
+                        onClick={() => {
+                          const url = buildWhatsAppBillUrl(customerPhone, settledBill, settings);
+                          if (url) window.open(url, "_blank", "noopener,noreferrer");
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition-colors"
+                      >
+                        <MessageCircleIcon size={15} />
+                        <span>WhatsApp</span>
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="flex gap-2">
                     <button
                       type="button"

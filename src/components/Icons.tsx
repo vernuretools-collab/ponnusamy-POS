@@ -337,6 +337,14 @@ export function ArrowRightLeftIcon({ size, ...props }: IconProps) {
   );
 }
 
+export function MessageCircleIcon({ size, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" />
+    </svg>
+  );
+}
+
 /** Standard Indian FSSAI-style Veg / Non-Veg indicator icon */
 export function VegBadge({ isVeg }: { isVeg: boolean }) {
   const color = isVeg ? "#15803D" : "#B91C1C";
