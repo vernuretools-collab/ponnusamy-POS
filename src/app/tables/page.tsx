@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { CloseIcon, SettingsIcon, ShoppingBagIcon, TruckIcon, UsersIcon } from "@/components/Icons";
+import { BellIcon, BellOffIcon, CloseIcon, SettingsIcon, ShoppingBagIcon, TruckIcon, UsersIcon } from "@/components/Icons";
 import { TableVisual } from "@/components/TableVisual";
 import { can } from "@/lib/permissions";
+import { playOrderReadyChime, unlockAudio } from "@/lib/sound";
 import { calcTotals, useStore } from "@/lib/store";
 import type { DiningTable, OrderChannel, TableStatus, Zone } from "@/lib/types";
 
@@ -47,13 +48,54 @@ const STATUS_STYLE: Record<
   },
 };
 
+const WAITER_SOUND_KEY = "ponnusami-pos:waiter-sound";
+
 export default function TablesPage() {
-  const { zones, tables, orders, settings, currentStaff, openTableOrder, createQuickOrder } = useStore();
+  const { ready, zones, tables, orders, kots, settings, currentStaff, openTableOrder, createQuickOrder } = useStore();
   const router = useRouter();
   const [selectedZone, setSelectedZone] = useState<string>("ALL");
   const [statusFilter, setStatusFilter] = useState<TableStatus | "ALL">("ALL");
   const [onlineModal, setOnlineModal] = useState<"SWIGGY" | "ZOMATO" | null>(null);
   const [externalId, setExternalId] = useState("");
+  const [readySoundEnabled, setReadySoundEnabled] = useState(true);
+  const seenReadyKotIdsRef = useRef<Set<string> | null>(null);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(WAITER_SOUND_KEY);
+      if (saved === "off") setReadySoundEnabled(false);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    const readyKots = kots.filter((k) => k.status === "READY");
+    if (seenReadyKotIdsRef.current === null) {
+      seenReadyKotIdsRef.current = new Set(readyKots.map((k) => k.id));
+      return;
+    }
+    const newlyReady = readyKots.filter((k) => !seenReadyKotIdsRef.current!.has(k.id));
+    seenReadyKotIdsRef.current = new Set(readyKots.map((k) => k.id));
+    if (newlyReady.length > 0 && readySoundEnabled) {
+      playOrderReadyChime();
+    }
+  }, [kots, ready, readySoundEnabled]);
+
+  const readyOrderIds = new Set(kots.filter((k) => k.status === "READY").map((k) => k.orderId));
+
+  function toggleReadySound() {
+    unlockAudio();
+    const next = !readySoundEnabled;
+    setReadySoundEnabled(next);
+    try {
+      localStorage.setItem(WAITER_SOUND_KEY, next ? "on" : "off");
+    } catch {
+      /* ignore */
+    }
+    if (next) playOrderReadyChime();
+  }
 
   const zoneOrder = new Map(zones.map((z, idx) => [z.id, idx]));
   const sortedTables = [...tables].sort((a, b) => {
@@ -110,6 +152,7 @@ export default function TablesPage() {
     );
     const runningTotal = runningOrder ? calcTotals(runningOrder, settings.gstPercent).total : 0;
     const itemCount = runningOrder ? runningOrder.items.reduce((s, i) => s + i.qty, 0) : 0;
+    const hasReadyFood = Boolean(runningOrder && readyOrderIds.has(runningOrder.id));
 
     return (
       <button
@@ -145,10 +188,17 @@ export default function TablesPage() {
 
         {/* Bottom Status & Running Total */}
         <div className="mt-2 pt-2.5 border-t border-zinc-900/5 dark:border-white/5 flex items-center justify-between gap-2">
-          <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full ${st.badge}`}>
-            <span className={`w-1.5 h-1.5 rounded-full ${st.dot} ${st.pulse ? "animate-pulse" : ""}`} />
-            {st.label}
-          </span>
+          {hasReadyFood ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-600 text-white shadow-xs animate-pulse">
+              <BellIcon size={11} />
+              <span>Food Ready</span>
+            </span>
+          ) : (
+            <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full ${st.badge}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${st.dot} ${st.pulse ? "animate-pulse" : ""}`} />
+              {st.label}
+            </span>
+          )}
 
           {runningOrder && runningTotal > 0 ? (
             <span className="text-[15px] font-extrabold text-zinc-900 dark:text-white tabular-nums">
@@ -194,6 +244,20 @@ export default function TablesPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={toggleReadySound}
+            title={readySoundEnabled ? "Waiter Ready Bell On" : "Waiter Ready Bell Muted"}
+            className={`px-3 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-1.5 border transition-all shadow-2xs ${
+              readySoundEnabled
+                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100"
+                : "bg-zinc-100 dark:bg-white/10 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-white/10"
+            }`}
+          >
+            {readySoundEnabled ? <BellIcon size={14} /> : <BellOffIcon size={14} />}
+            <span className="hidden sm:inline">{readySoundEnabled ? "Ready Bell" : "Muted"}</span>
+          </button>
+
           {canOnline && (
             <>
               <button

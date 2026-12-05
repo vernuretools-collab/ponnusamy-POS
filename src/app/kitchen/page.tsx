@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { CheckIcon, ChefHatIcon, ClockIcon, PrinterIcon, VegBadge } from "@/components/Icons";
+import { BellIcon, BellOffIcon, CheckIcon, ChefHatIcon, ClockIcon, PrinterIcon, VegBadge } from "@/components/Icons";
 import { can } from "@/lib/permissions";
 import { escapeHtml, printThermalHtml } from "@/lib/print";
+import { playKitchenKotBell, unlockAudio } from "@/lib/sound";
 import { useStore } from "@/lib/store";
 import type { KotStatus, KotTicket, OrderChannel } from "@/lib/types";
 
@@ -27,16 +28,62 @@ function minsAgo(iso: string, nowMs: number | null) {
   return Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 60000));
 }
 
+const KITCHEN_SOUND_KEY = "ponnusami-pos:kitchen-sound";
+
 export default function KitchenPage() {
-  const { kots, currentStaff, updateKotStatus } = useStore();
+  const { ready, kots, currentStaff, updateKotStatus } = useStore();
   const [tab, setTab] = useState<"ACTIVE" | "SERVED">("ACTIVE");
   const [nowMs, setNowMs] = useState<number | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [alertBanner, setAlertBanner] = useState<string | null>(null);
+  const seenKotIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 15000);
+    try {
+      const saved = localStorage.getItem(KITCHEN_SOUND_KEY);
+      if (saved === "off") setSoundEnabled(false);
+    } catch {
+      /* ignore */
+    }
     return () => clearInterval(id);
   }, []);
+
+  // Ring kitchen bell whenever a brand-new KOT arrives (skip initial load)
+  useEffect(() => {
+    if (!ready) return;
+    if (seenKotIdsRef.current === null) {
+      seenKotIdsRef.current = new Set(kots.map((k) => k.id));
+      return;
+    }
+    const newlyArrived = kots.filter((k) => k.status === "NEW" && !seenKotIdsRef.current!.has(k.id));
+    for (const k of kots) seenKotIdsRef.current.add(k.id);
+
+    if (newlyArrived.length > 0) {
+      if (soundEnabled) playKitchenKotBell();
+      const latest = newlyArrived[0];
+      const src =
+        latest.channel === "DINE_IN"
+          ? `Table ${latest.tableName}`
+          : `${latest.channel}${latest.externalOrderId ? ` #${latest.externalOrderId}` : ""}`;
+      setAlertBanner(`New KOT #${latest.kotNumber} arrived (${src})`);
+      const t = setTimeout(() => setAlertBanner(null), 6000);
+      return () => clearTimeout(t);
+    }
+  }, [kots, ready, soundEnabled]);
+
+  function toggleSound() {
+    unlockAudio();
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    try {
+      localStorage.setItem(KITCHEN_SOUND_KEY, next ? "on" : "off");
+    } catch {
+      /* ignore */
+    }
+    if (next) playKitchenKotBell();
+  }
 
   const canUpdate = can(currentStaff?.role, "UPDATE_KOT");
   const activeKots = kots.filter((k) => k.status !== "SERVED");
@@ -82,27 +129,69 @@ export default function KitchenPage() {
           </p>
         </div>
 
-        <div className="inline-flex bg-white/90 dark:bg-[#181a20] p-1 rounded-2xl border border-zinc-200/80 dark:border-white/10 shadow-2xs gap-1">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => setTab("ACTIVE")}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-[13px] font-bold transition-all tabular-nums ${
-              tab === "ACTIVE" ? "bg-red-600 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100/80"
+            onClick={toggleSound}
+            className={`px-3.5 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-1.5 border transition-all shadow-2xs ${
+              soundEnabled
+                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100"
+                : "bg-zinc-100 dark:bg-white/10 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-white/10 hover:bg-zinc-200/70"
             }`}
           >
-            Active ({activeKots.length})
+            {soundEnabled ? <BellIcon size={15} /> : <BellOffIcon size={15} />}
+            <span>{soundEnabled ? "Sound On" : "Muted"}</span>
           </button>
+
           <button
             type="button"
-            onClick={() => setTab("SERVED")}
-            className={`px-4 py-2 rounded-xl text-xs sm:text-[13px] font-bold transition-all tabular-nums ${
-              tab === "SERVED" ? "bg-zinc-900 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100/80"
-            }`}
+            onClick={() => {
+              unlockAudio();
+              playKitchenKotBell();
+            }}
+            className="px-3 py-2 rounded-xl text-xs sm:text-[13px] font-bold bg-white/90 dark:bg-[#181a20] text-zinc-700 dark:text-zinc-200 border border-zinc-200/80 dark:border-white/10 hover:bg-zinc-100 dark:hover:bg-white/10 transition-all shadow-2xs"
           >
-            Served ({servedKots.length})
+            Test Bell
           </button>
+
+          <div className="inline-flex bg-white/90 dark:bg-[#181a20] p-1 rounded-2xl border border-zinc-200/80 dark:border-white/10 shadow-2xs gap-1">
+            <button
+              type="button"
+              onClick={() => setTab("ACTIVE")}
+              className={`px-4 py-2 rounded-xl text-xs sm:text-[13px] font-bold transition-all tabular-nums ${
+                tab === "ACTIVE" ? "bg-red-600 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100/80"
+              }`}
+            >
+              Active ({activeKots.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("SERVED")}
+              className={`px-4 py-2 rounded-xl text-xs sm:text-[13px] font-bold transition-all tabular-nums ${
+                tab === "SERVED" ? "bg-zinc-900 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:text-zinc-50 hover:bg-zinc-100/80"
+              }`}
+            >
+              Served ({servedKots.length})
+            </button>
+          </div>
         </div>
       </div>
+
+      {alertBanner && (
+        <div className="mb-4 px-4 py-3 rounded-2xl bg-red-600 text-white font-bold text-sm flex items-center justify-between gap-3 shadow-md animate-pulse">
+          <div className="flex items-center gap-2">
+            <BellIcon size={17} />
+            <span>{alertBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAlertBanner(null)}
+            className="text-xs px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {visible.length === 0 ? (
         <div className="pos-card rounded-3xl p-12 text-center max-w-xl mx-auto mt-8">
