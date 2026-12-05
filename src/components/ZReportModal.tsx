@@ -1,0 +1,397 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { CheckIcon, CloseIcon, PrinterIcon, ReceiptIcon } from "@/components/Icons";
+import { escapeHtml, printThermalHtml } from "@/lib/print";
+import type { Bill, OrderChannel, PaymentMethod, RestaurantSettings } from "@/lib/types";
+
+interface ZReportRecord {
+  id: string;
+  closedAt: string;
+  closedBy: string;
+  totalBills: number;
+  totalRevenue: number;
+  cashSales: number;
+  upiSales: number;
+  cardSales: number;
+  totalGst: number;
+  totalDiscount: number;
+  openingFloat: number;
+  expectedCash: number;
+  countedCash: number;
+  variance: number;
+  note?: string;
+}
+
+const Z_HISTORY_KEY = "ponnusami-pos:z-reports:v1";
+const FLOAT_KEY = "ponnusami-pos:last-float";
+
+interface ZReportModalProps {
+  open: boolean;
+  bills: Bill[];
+  settings: RestaurantSettings;
+  staffName: string;
+  onClose: () => void;
+}
+
+export function ZReportModal({ open, bills, settings, staffName, onClose }: ZReportModalProps) {
+  const [openingFloatStr, setOpeningFloatStr] = useState("1000");
+  const [countedCashStr, setCountedCashStr] = useState("");
+  const [note, setNote] = useState("");
+  const [history, setHistory] = useState<ZReportRecord[]>([]);
+  const [savedRecord, setSavedRecord] = useState<ZReportRecord | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setSavedRecord(null);
+    setCountedCashStr("");
+    setNote("");
+    try {
+      const savedFloat = localStorage.getItem(FLOAT_KEY);
+      if (savedFloat) setOpeningFloatStr(savedFloat);
+      const raw = localStorage.getItem(Z_HISTORY_KEY);
+      if (raw) setHistory(JSON.parse(raw) as ZReportRecord[]);
+    } catch {
+      /* ignore */
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const today = new Date();
+  const todayBills = bills.filter((b) => {
+    const d = new Date(b.paidAt);
+    return (
+      d.getFullYear() === today.getFullYear() &&
+      d.getMonth() === today.getMonth() &&
+      d.getDate() === today.getDate()
+    );
+  });
+
+  const totalBills = todayBills.length;
+  const grossSubtotal = todayBills.reduce((s, b) => s + b.subtotal, 0);
+  const totalDiscount = todayBills.reduce((s, b) => s + b.discountAmount, 0);
+  const totalGst = Number(todayBills.reduce((s, b) => s + b.cgst + b.sgst, 0).toFixed(2));
+  const totalRevenue = todayBills.reduce((s, b) => s + b.total, 0);
+
+  const payTotals: Record<PaymentMethod, number> = { CASH: 0, UPI: 0, CARD: 0 };
+  for (const b of todayBills) {
+    if (b.paymentSplit) {
+      for (const [m, amt] of Object.entries(b.paymentSplit) as [PaymentMethod, number][]) {
+        if (amt > 0 && payTotals[m] !== undefined) payTotals[m] += amt;
+      }
+    } else {
+      payTotals[b.paymentMethod] += b.total;
+    }
+  }
+
+  const channelTotals: Record<OrderChannel, number> = {
+    DINE_IN: 0,
+    TAKEAWAY: 0,
+    SWIGGY: 0,
+    ZOMATO: 0,
+  };
+  for (const b of todayBills) {
+    channelTotals[b.channel] += b.total;
+  }
+
+  const openingFloat = Math.max(0, Math.round(Number(openingFloatStr) || 0));
+  const expectedCash = openingFloat + payTotals.CASH;
+  const hasCounted = countedCashStr.trim() !== "";
+  const countedCash = hasCounted ? Math.max(0, Math.round(Number(countedCashStr) || 0)) : expectedCash;
+  const variance = countedCash - expectedCash;
+
+  function buildRecord(): ZReportRecord {
+    return {
+      id: `z-${Date.now().toString(36)}`,
+      closedAt: new Date().toISOString(),
+      closedBy: staffName,
+      totalBills,
+      totalRevenue,
+      cashSales: payTotals.CASH,
+      upiSales: payTotals.UPI,
+      cardSales: payTotals.CARD,
+      totalGst,
+      totalDiscount,
+      openingFloat,
+      expectedCash,
+      countedCash,
+      variance,
+      note: note.trim() || undefined,
+    };
+  }
+
+  function handleSaveClose() {
+    const rec = buildRecord();
+    const next = [rec, ...history].slice(0, 30);
+    setHistory(next);
+    setSavedRecord(rec);
+    try {
+      localStorage.setItem(FLOAT_KEY, String(openingFloat));
+      localStorage.setItem(Z_HISTORY_KEY, JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function handlePrint(rec: ZReportRecord) {
+    const dateStr = new Date(rec.closedAt).toLocaleString("en-IN");
+    const varianceStr =
+      rec.variance === 0
+        ? "EXACT MATCH (Rs.0)"
+        : rec.variance > 0
+          ? `EXCESS (+Rs.${rec.variance})`
+          : `SHORTAGE (-Rs.${Math.abs(rec.variance)})`;
+
+    printThermalHtml(
+      `
+      <div class="center title">${escapeHtml(settings.name)}</div>
+      <div class="center bold">DAY-END Z-REPORT</div>
+      <div class="center sub">${escapeHtml(dateStr)}</div>
+      <div class="center sub">Closed By: ${escapeHtml(rec.closedBy)}</div>
+      <div class="divider"></div>
+      <div class="row"><span>Total Bills</span><span>${rec.totalBills}</span></div>
+      <div class="row"><span>Gross Subtotal</span><span>Rs.${grossSubtotal}</span></div>
+      <div class="row"><span>Discounts</span><span>-Rs.${rec.totalDiscount}</span></div>
+      <div class="row"><span>GST (CGST+SGST)</span><span>Rs.${rec.totalGst.toFixed(2)}</span></div>
+      <div class="row total"><span>NET SALES</span><span>Rs.${rec.totalRevenue}</span></div>
+      <div class="divider"></div>
+      <div class="bold" style="margin-bottom:2px;">PAYMENT SPLIT</div>
+      <div class="row"><span>Cash Sales</span><span>Rs.${rec.cashSales}</span></div>
+      <div class="row"><span>UPI Sales</span><span>Rs.${rec.upiSales}</span></div>
+      <div class="row"><span>Card Sales</span><span>Rs.${rec.cardSales}</span></div>
+      <div class="divider"></div>
+      <div class="bold" style="margin-bottom:2px;">CHANNEL SPLIT</div>
+      <div class="row"><span>Dine-in</span><span>Rs.${channelTotals.DINE_IN}</span></div>
+      <div class="row"><span>Takeaway</span><span>Rs.${channelTotals.TAKEAWAY}</span></div>
+      <div class="row"><span>Swiggy</span><span>Rs.${channelTotals.SWIGGY}</span></div>
+      <div class="row"><span>Zomato</span><span>Rs.${channelTotals.ZOMATO}</span></div>
+      <div class="divider"></div>
+      <div class="bold" style="margin-bottom:2px;">CASH DRAWER</div>
+      <div class="row"><span>Opening Float</span><span>Rs.${rec.openingFloat}</span></div>
+      <div class="row"><span>+ Cash Sales</span><span>Rs.${rec.cashSales}</span></div>
+      <div class="row bold"><span>Expected Cash</span><span>Rs.${rec.expectedCash}</span></div>
+      <div class="row bold"><span>Counted Cash</span><span>Rs.${rec.countedCash}</span></div>
+      <div class="row bold"><span>Variance</span><span>${escapeHtml(varianceStr)}</span></div>
+      ${rec.note ? `<div class="note" style="margin-top:4px;">Note: ${escapeHtml(rec.note)}</div>` : ""}
+      <div class="divider"></div>
+      <div class="sub" style="margin-top:14px;">Cashier Sign: ______________</div>
+      <div class="sub" style="margin-top:12px;">Owner Sign:   ______________</div>
+      `,
+      `Z-Report ${today.toLocaleDateString("en-IN")}`
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="z-report-title"
+    >
+      <div className="w-full max-w-xl bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in">
+        {/* Clean Solid Header */}
+        <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-red-600 flex items-center justify-center shrink-0">
+              <ReceiptIcon size={20} />
+            </div>
+            <div>
+              <h2 id="z-report-title" className="text-lg font-extrabold tracking-tight leading-tight">
+                Day-End Z-Report (Cash Close)
+              </h2>
+              <p className="text-xs text-zinc-300">
+                Today: {today.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })} · {staffName}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+            aria-label="Close Z-Report"
+          >
+            <CloseIcon size={16} />
+          </button>
+        </div>
+
+        <div className="p-5 max-h-[72vh] overflow-y-auto space-y-4">
+          {/* Today's Sales Summary */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10">
+              <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">Net Sales</div>
+              <div className="text-lg font-black text-zinc-900 dark:text-zinc-50 tabular-nums">
+                ₹{totalRevenue.toLocaleString("en-IN")}
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10">
+              <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">Bills Today</div>
+              <div className="text-lg font-black text-zinc-900 dark:text-zinc-50 tabular-nums">{totalBills}</div>
+            </div>
+            <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10">
+              <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">GST Collected</div>
+              <div className="text-lg font-black text-zinc-900 dark:text-zinc-50 tabular-nums">₹{totalGst.toFixed(2)}</div>
+            </div>
+            <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10">
+              <div className="text-[11px] font-semibold text-zinc-500 dark:text-zinc-400">Discounts</div>
+              <div className="text-lg font-black text-zinc-900 dark:text-zinc-50 tabular-nums">₹{totalDiscount}</div>
+            </div>
+          </div>
+
+          {/* Payment Split Strip */}
+          <div className="grid grid-cols-3 gap-2.5">
+            <div className="p-3 rounded-2xl bg-amber-50/80 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/30">
+              <div className="text-[11px] font-bold text-amber-800 dark:text-amber-300">Cash Sales</div>
+              <div className="text-base font-black text-zinc-900 dark:text-zinc-50 tabular-nums">
+                ₹{payTotals.CASH.toLocaleString("en-IN")}
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-emerald-50/80 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30">
+              <div className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">UPI Sales</div>
+              <div className="text-base font-black text-zinc-900 dark:text-zinc-50 tabular-nums">
+                ₹{payTotals.UPI.toLocaleString("en-IN")}
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-indigo-50/80 dark:bg-indigo-500/10 border border-indigo-200 dark:border-indigo-500/30">
+              <div className="text-[11px] font-bold text-indigo-800 dark:text-indigo-300">Card Sales</div>
+              <div className="text-base font-black text-zinc-900 dark:text-zinc-50 tabular-nums">
+                ₹{payTotals.CARD.toLocaleString("en-IN")}
+              </div>
+            </div>
+          </div>
+
+          {/* Cash Drawer Reconciliation */}
+          <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10 space-y-3">
+            <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Cash Drawer Reconciliation
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1">
+                  Opening Cash Float (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={openingFloatStr}
+                  onChange={(e) => setOpeningFloatStr(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 text-sm font-bold text-zinc-900 dark:text-zinc-50 tabular-nums focus:outline-none focus:border-red-600"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-zinc-700 dark:text-zinc-300 mb-1">
+                  Actual Cash Counted in Drawer (₹)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  value={countedCashStr}
+                  onChange={(e) => setCountedCashStr(e.target.value)}
+                  placeholder={`Expected: ${expectedCash}`}
+                  className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 text-sm font-bold text-zinc-900 dark:text-zinc-50 tabular-nums focus:outline-none focus:border-red-600"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200/80 dark:border-white/10 text-sm">
+              <div className="text-zinc-600 dark:text-zinc-400 font-semibold tabular-nums">
+                Expected in Drawer:{" "}
+                <span className="font-black text-zinc-900 dark:text-zinc-50">
+                  ₹{expectedCash.toLocaleString("en-IN")}
+                </span>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-extrabold tabular-nums ${
+                  variance === 0
+                    ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300"
+                    : variance > 0
+                      ? "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                      : "bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300"
+                }`}
+              >
+                {variance === 0
+                  ? "Exact Match (₹0)"
+                  : variance > 0
+                    ? `Excess +₹${variance.toLocaleString("en-IN")}`
+                    : `Shortage -₹${Math.abs(variance).toLocaleString("en-IN")}`}
+              </span>
+            </div>
+
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Optional closing note (e.g. Cash handed to owner)"
+              className="w-full px-3 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 text-xs text-zinc-700 dark:text-zinc-200 placeholder:text-zinc-400 focus:outline-none focus:border-red-600"
+            />
+          </div>
+
+          {savedRecord && (
+            <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
+              <CheckIcon size={16} />
+              <span>Day-End Z-Report saved for {new Date(savedRecord.closedAt).toLocaleTimeString("en-IN")}.</span>
+            </div>
+          )}
+
+          {/* Recent Closing History */}
+          {history.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-xs font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                Recent Z-Report Closings ({history.length})
+              </div>
+              <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                {history.slice(0, 5).map((rec) => (
+                  <div
+                    key={rec.id}
+                    className="px-3 py-2 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/70 dark:border-white/10 flex items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-bold text-zinc-900 dark:text-zinc-100">
+                        {new Date(rec.closedAt).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} ·{" "}
+                        {new Date(rec.closedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                      <span className="text-zinc-500 dark:text-zinc-400"> · {rec.closedBy}</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                      <span className="font-extrabold text-zinc-900 dark:text-zinc-50">₹{rec.totalRevenue}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          rec.variance === 0
+                            ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300"
+                            : "bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300"
+                        }`}
+                      >
+                        {rec.variance === 0 ? "OK" : rec.variance > 0 ? `+₹${rec.variance}` : `-₹${Math.abs(rec.variance)}`}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-5 py-4 bg-zinc-50 dark:bg-[#14161b] border-t border-zinc-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => handlePrint(savedRecord ?? buildRecord())}
+            className="px-4 py-2.5 rounded-xl bg-white dark:bg-white/10 hover:bg-zinc-100 dark:hover:bg-white/15 border border-zinc-200 dark:border-white/10 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-colors"
+          >
+            <PrinterIcon size={15} />
+            <span>Print 80mm Z-Report</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSaveClose}
+            className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 shadow-xs transition-all"
+          >
+            <CheckIcon size={15} />
+            <span>Save Day-End Close</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

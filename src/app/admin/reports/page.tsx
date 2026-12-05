@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { BarChartIcon, DownloadIcon, ReceiptIcon } from "@/components/Icons";
+import { ZReportModal } from "@/components/ZReportModal";
 import { useStore } from "@/lib/store";
 import type { OrderChannel, PaymentMethod } from "@/lib/types";
 
@@ -29,9 +30,10 @@ const PAY_BAR: Record<PaymentMethod, string> = {
 };
 
 export default function ReportsPage() {
-  const { bills, settings } = useStore();
+  const { bills, settings, currentStaff } = useStore();
   const [range, setRange] = useState<Range>("TODAY");
   const [nowMs, setNowMs] = useState<number | null>(null);
+  const [showZReport, setShowZReport] = useState(false);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -161,6 +163,14 @@ export default function ReportsPage() {
           ))}
           <button
             type="button"
+            onClick={() => setShowZReport(true)}
+            className="px-3.5 py-2 rounded-xl bg-zinc-900 dark:bg-white/10 hover:bg-zinc-800 dark:hover:bg-white/15 border border-zinc-800 dark:border-white/10 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-all active:scale-[0.98]"
+          >
+            <ReceiptIcon size={14} />
+            <span>Day-End Z-Report</span>
+          </button>
+          <button
+            type="button"
             disabled={filteredBills.length === 0}
             onClick={exportCsv}
             className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5"
@@ -170,6 +180,14 @@ export default function ReportsPage() {
           </button>
         </div>
       </div>
+
+      <ZReportModal
+        open={showZReport}
+        bills={bills}
+        settings={settings}
+        staffName={currentStaff?.name ?? "Cashier"}
+        onClose={() => setShowZReport(false)}
+      />
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
