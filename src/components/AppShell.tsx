@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
+  AlertTriangleIcon,
   BarChartIcon,
   BookOpenIcon,
   BoxesIcon,
@@ -19,6 +20,7 @@ import {
   TableIcon,
   TruckIcon,
 } from "@/components/Icons";
+import { LowStockModal } from "@/components/LowStockModal";
 import { can, type Permission } from "@/lib/permissions";
 import { useStore } from "@/lib/store";
 import { ROLE_LABEL } from "@/lib/types";
@@ -48,10 +50,35 @@ export function AppShell({
   children: ReactNode;
   requiredPerm?: Permission;
 }) {
-  const { ready, syncStatus, pendingOfflineSync, currentStaff, settings, logout } = useStore();
+  const { ready, syncStatus, pendingOfflineSync, currentStaff, settings, inventory, adjustStock, logout } = useStore();
   const router = useRouter();
   const pathname = usePathname();
   const [darkMode, setDarkMode] = useState(false);
+  const [showLowStockPopup, setShowLowStockPopup] = useState(false);
+  const prevLowIdsRef = useRef<Set<string> | null>(null);
+
+  const canManageInventory = can(currentStaff?.role, "INVENTORY");
+  const lowStockItems = inventory.filter((i) => i.currentStock <= i.minStock);
+
+  // Proactively show stylish Low Stock popup whenever a new ingredient drops below minStock
+  useEffect(() => {
+    if (!ready || !canManageInventory) return;
+    const currentIds = new Set(lowStockItems.map((i) => i.id));
+    if (prevLowIdsRef.current === null) {
+      prevLowIdsRef.current = currentIds;
+      // Show once per session if opening Inventory with low stock items
+      if (currentIds.size > 0 && pathname === "/admin/inventory" && !sessionStorage.getItem("ponnusami-pos:low-stock-seen")) {
+        sessionStorage.setItem("ponnusami-pos:low-stock-seen", "1");
+        setShowLowStockPopup(true);
+      }
+      return;
+    }
+    const newlyLow = lowStockItems.some((i) => !prevLowIdsRef.current!.has(i.id));
+    prevLowIdsRef.current = currentIds;
+    if (newlyLow) {
+      setShowLowStockPopup(true);
+    }
+  }, [inventory, ready, canManageInventory, pathname, lowStockItems]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("ponnusami_theme");
@@ -126,12 +153,29 @@ export function AppShell({
                 >
                   <Icon size={15} className={active ? "text-red-600 dark:text-red-400" : "text-zinc-500 dark:text-zinc-400"} />
                   <span>{item.label}</span>
+                  {item.href === "/admin/inventory" && lowStockItems.length > 0 && (
+                    <span className="ml-0.5 px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[10px] font-black leading-4 tabular-nums">
+                      {lowStockItems.length}
+                    </span>
+                  )}
                 </Link>
               );
             })}
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            {canManageInventory && lowStockItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowLowStockPopup(true)}
+                title={`${lowStockItems.length} low-stock ingredient alert(s)`}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-extrabold bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-500/30 hover:bg-red-100 dark:hover:bg-red-500/25 transition-colors"
+              >
+                <AlertTriangleIcon size={13} className="animate-pulse" />
+                <span className="tabular-nums">{lowStockItems.length} Low</span>
+              </button>
+            )}
+
             <span
               title={
                 syncStatus === "cloud"
@@ -228,13 +272,31 @@ export function AppShell({
                     : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-800 dark:hover:text-white"
                 }`}
               >
-                <Icon size={18} />
+                <span className="relative">
+                  <Icon size={18} />
+                  {item.href === "/admin/inventory" && lowStockItems.length > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-black flex items-center justify-center tabular-nums">
+                      {lowStockItems.length}
+                    </span>
+                  )}
+                </span>
                 <span>{item.label}</span>
               </Link>
             );
           })}
         </div>
       </nav>
+
+      {/* Proactive Stylish Low-Stock Pop-up Modal */}
+      {canManageInventory && (
+        <LowStockModal
+          open={showLowStockPopup}
+          items={lowStockItems}
+          onClose={() => setShowLowStockPopup(false)}
+          onQuickRestock={(item, addQty) => adjustStock(item.id, addQty, "Quick restock from alert")}
+          showInventoryLink={pathname !== "/admin/inventory"}
+        />
+      )}
     </div>
   );
 }

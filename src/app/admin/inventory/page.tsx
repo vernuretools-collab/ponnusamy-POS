@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { AlertTriangleIcon, BoxesIcon, CloseIcon, MinusIcon, PlusIcon, SearchIcon, VegBadge } from "@/components/Icons";
+import { LowStockModal } from "@/components/LowStockModal";
 import { useStore } from "@/lib/store";
 import type { InventoryItem, InventoryUnit, RecipeLine } from "@/lib/types";
 
@@ -24,6 +25,7 @@ export default function InventoryPage() {
   const [tab, setTab] = useState<"STOCK" | "RECIPES" | "LOGS">("STOCK");
   const [search, setSearch] = useState("");
   const [lowOnly, setLowOnly] = useState(false);
+  const [showAlertModal, setShowAlertModal] = useState(false);
 
   // Add ingredient form
   const [name, setName] = useState("");
@@ -120,52 +122,30 @@ export default function InventoryPage() {
             <span className="text-zinc-500 dark:text-zinc-400">Est. Value: </span>
             <span className="font-extrabold text-zinc-900 dark:text-zinc-50">₹{totalStockValue.toLocaleString("en-IN")}</span>
           </div>
-          <div
-            className={`border rounded-xl px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 ${
+          <button
+            type="button"
+            disabled={lowStockItems.length === 0}
+            onClick={() => setShowAlertModal(true)}
+            className={`border rounded-xl px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 transition-all ${
               lowStockItems.length > 0
-                ? "bg-red-50 dark:bg-red-500/15 border-red-300 text-red-800 dark:text-red-300"
-                : "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-300 text-emerald-800 dark:text-emerald-300"
+                ? "bg-red-50 dark:bg-red-500/15 border-red-300 text-red-800 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-500/25 cursor-pointer"
+                : "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-300 text-emerald-800 dark:text-emerald-300 cursor-default"
             }`}
           >
-            <AlertTriangleIcon size={14} />
+            <AlertTriangleIcon size={14} className={lowStockItems.length > 0 ? "animate-pulse" : ""} />
             <span>Low Stock: {lowStockItems.length}</span>
-          </div>
+          </button>
         </div>
       </div>
 
-      {/* Low Stock Alert Banner */}
-      {lowStockItems.length > 0 && (
-        <div className="mb-5 bg-red-50 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 rounded-2xl p-4">
-          <div className="flex items-center gap-2 text-red-800 dark:text-red-300 font-extrabold text-sm mb-2">
-            <AlertTriangleIcon size={16} />
-            <span>Low Stock Alert — Restock Needed</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {lowStockItems.map((item) => (
-              <div
-                key={item.id}
-                className="bg-white dark:bg-[#181a20] border border-red-200 dark:border-red-500/30 rounded-xl px-3 py-1.5 flex items-center gap-2.5 text-xs"
-              >
-                <span className="font-bold text-zinc-900 dark:text-zinc-50">{item.name}</span>
-                <span className="font-extrabold text-red-700 dark:text-red-300">
-                  {item.currentStock} / {item.minStock} {item.unit}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAdjusting({ item, mode: "IN" });
-                    setAdjustQty("");
-                    setAdjustReason("Restock purchase");
-                  }}
-                  className="px-2 py-0.5 rounded-lg bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white font-bold"
-                >
-                  Restock
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Stylish Low-Stock Pop-up Modal (replaces plain top banner) */}
+      <LowStockModal
+        open={showAlertModal}
+        items={lowStockItems}
+        onClose={() => setShowAlertModal(false)}
+        onQuickRestock={(item, addQty) => adjustStock(item.id, addQty, "Quick restock from alert")}
+        showInventoryLink={false}
+      />
 
       {/* Tabs */}
       <div className="flex gap-2 mb-5 overflow-x-auto pb-1">
