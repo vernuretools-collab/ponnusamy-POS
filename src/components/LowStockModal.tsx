@@ -26,14 +26,14 @@ export function LowStockModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in"
       role="dialog"
       aria-modal="true"
       aria-labelledby="low-stock-modal-title"
     >
-      <div className="w-full max-w-lg bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden">
-        {/* Stylish Gradient Header */}
-        <div className="relative px-6 py-5 bg-gradient-to-r from-red-700 via-red-600 to-amber-600 text-white">
+      <div className="w-full max-w-lg bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in">
+        {/* Clean Solid Header (No Gradient) */}
+        <div className="relative px-6 py-5 bg-red-700 text-white">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-center gap-3.5">
               <div className="w-11 h-11 rounded-2xl bg-white/15 backdrop-blur-xs border border-white/25 flex items-center justify-center shrink-0 shadow-sm">
@@ -110,7 +110,7 @@ export function LowStockModal({
                   >
                     <PlusIcon size={13} />
                     <span>
-                      +{quickAdd} {item.unit}
+                      {quickAdd} {item.unit}
                     </span>
                   </button>
                 </div>
