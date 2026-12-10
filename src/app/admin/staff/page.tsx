@@ -1,10 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { CheckIcon, CloseIcon, PlusIcon, ShieldUserIcon, StoreIcon } from "@/components/Icons";
+import { CheckIcon, CloseIcon, PlusIcon, QrCodeIcon, ShieldUserIcon, StoreIcon } from "@/components/Icons";
 import { useStore } from "@/lib/store";
 import { ROLE_LABEL, type Role, type Staff } from "@/lib/types";
+import { buildUpiPaymentUri, generateUpiQrSvg, isValidUpiId } from "@/lib/upi";
 
 const ROLES: Role[] = ["ADMIN", "MANAGER", "CASHIER", "WAITER", "KITCHEN"];
 
@@ -33,7 +34,61 @@ export default function AdminStaffAndSettingsPage() {
   const [gstin, setGstin] = useState(settings.gstin);
   const [fssai, setFssai] = useState(settings.fssai);
   const [gstPercent, setGstPercent] = useState(String(settings.gstPercent));
+  const [upiId, setUpiId] = useState(settings.upiId ?? "");
+  const [upiPayeeName, setUpiPayeeName] = useState(settings.upiPayeeName ?? "");
+  const [upiLockAmount, setUpiLockAmount] = useState(Boolean(settings.upiLockAmount));
+  const [upiError, setUpiError] = useState("");
+  const [previewQrSvg, setPreviewQrSvg] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
+
+  // Keep form fields synced when settings hydrate from localStorage / Supabase Realtime
+  useEffect(() => {
+    setRestName(settings.name);
+    setAddress(settings.address);
+    setPhone(settings.phone);
+    setGstin(settings.gstin);
+    setFssai(settings.fssai);
+    setGstPercent(String(settings.gstPercent));
+    setUpiId(settings.upiId ?? "");
+    setUpiPayeeName(settings.upiPayeeName ?? "");
+    setUpiLockAmount(Boolean(settings.upiLockAmount));
+  }, [settings]);
+
+  // Allow deep-linking directly to the Restaurant Bill Settings tab (?tab=settings)
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("tab") === "settings") {
+        setTab("SETTINGS");
+      }
+    }
+  }, []);
+
+  const sampleBillTotal = Math.round(160 * (1 + (Number(gstPercent) || 0) / 100));
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isValidUpiId(upiId)) {
+      setPreviewQrSvg("");
+      return;
+    }
+    const uri = buildUpiPaymentUri({
+      upiId,
+      payeeName: upiPayeeName.trim() || restName.trim() || "Ponnusami Restaurant",
+      amount: sampleBillTotal,
+      lockAmount: upiLockAmount,
+    });
+    generateUpiQrSvg(uri, 140)
+      .then((svg) => {
+        if (!cancelled) setPreviewQrSvg(svg);
+      })
+      .catch(() => {
+        if (!cancelled) setPreviewQrSvg("");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [upiId, upiPayeeName, restName, sampleBillTotal, upiLockAmount]);
 
   function handleAddStaff(e: React.FormEvent) {
     e.preventDefault();
@@ -75,6 +130,13 @@ export default function AdminStaffAndSettingsPage() {
 
   function saveSettings(e: React.FormEvent) {
     e.preventDefault();
+    const trimmedUpi = upiId.trim().toLowerCase();
+    if (trimmedUpi && !isValidUpiId(trimmedUpi)) {
+      setUpiError("Enter a valid UPI ID (e.g. ponnusami@okaxis or 9876543210@ybl).");
+      return;
+    }
+    setUpiError("");
+    setUpiId(trimmedUpi);
     updateSettings({
       name: restName.trim() || "Ponnusami Restaurant",
       address: address.trim(),
@@ -82,6 +144,9 @@ export default function AdminStaffAndSettingsPage() {
       gstin: gstin.trim(),
       fssai: fssai.trim(),
       gstPercent: Math.min(28, Math.max(0, Number(gstPercent) || 0)),
+      upiId: trimmedUpi,
+      upiPayeeName: upiPayeeName.trim(),
+      upiLockAmount,
     });
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
@@ -299,6 +364,63 @@ export default function AdminStaffAndSettingsPage() {
               </div>
             </div>
 
+            {/* Dynamic UPI QR Settings */}
+            <div className="pt-3 border-t border-zinc-200/80 dark:border-white/10 space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                <QrCodeIcon size={14} />
+                <span>Dynamic UPI QR Code (Checkout &amp; 80mm Bills)</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">
+                    Restaurant UPI ID (VPA)
+                  </label>
+                  <input
+                    type="text"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={upiId}
+                    onChange={(e) => {
+                      setUpiId(e.target.value);
+                      if (upiError) setUpiError("");
+                    }}
+                    placeholder="ponnusami@okaxis"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">
+                    UPI Payee Name (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={upiPayeeName}
+                    onChange={(e) => setUpiPayeeName(e.target.value)}
+                    placeholder={restName || "Ponnusami Restaurant"}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
+                  />
+                </div>
+              </div>
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={upiLockAmount}
+                  onChange={(e) => setUpiLockAmount(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-red-600 focus:ring-red-500"
+                />
+                <span className="text-xs leading-snug">
+                  <span className="font-bold text-zinc-800 dark:text-zinc-100 block">
+                    Pre-fill exact amount in QR (Business / Merchant UPI ID only)
+                  </span>
+                  <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                    Leave OFF for personal UPI accounts so BHIM, PhonePe, Paytm, and GPay all accept the QR. Turn ON once you use a Business/Merchant UPI ID.
+                  </span>
+                </span>
+              </label>
+              {upiError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{upiError}</p>}
+            </div>
+
             <div className="flex items-center gap-3 pt-2">
               <button
                 type="submit"
@@ -341,8 +463,18 @@ export default function AdminStaffAndSettingsPage() {
               </div>
               <div className="flex justify-between font-bold pt-1 border-t border-dashed border-slate-400">
                 <span>TOTAL</span>
-                <span>Rs.{Math.round(160 * (1 + (Number(gstPercent) || 0) / 100))}</span>
+                <span>Rs.{sampleBillTotal}</span>
               </div>
+              {previewQrSvg && (
+                <div className="pt-2 mt-2 border-t border-dashed border-slate-400 text-center space-y-1">
+                  <div className="text-[11px] font-bold">Scan &amp; Pay Rs.{sampleBillTotal} via UPI</div>
+                  <div
+                    className="mx-auto w-[124px] h-[124px] bg-white p-1 rounded-lg border border-zinc-200 [&>svg]:w-full [&>svg]:h-full"
+                    dangerouslySetInnerHTML={{ __html: previewQrSvg }}
+                  />
+                  <div className="text-[10px] text-zinc-600 dark:text-zinc-400">{upiId.trim()}</div>
+                </div>
+              )}
             </div>
           </div>
         </div>

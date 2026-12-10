@@ -8,6 +8,9 @@ export const SEED_SETTINGS: RestaurantSettings = {
   fssai: "FSSAI to be updated",
   gstPercent: 5,
   serviceChargePercent: 0,
+  upiId: "",
+  upiPayeeName: "Ponnusami Restaurant",
+  upiLockAmount: false,
 };
 
 // Demo PINs — change them in Admin → Staff once that screen is built.

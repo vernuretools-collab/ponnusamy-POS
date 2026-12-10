@@ -66,6 +66,8 @@ export interface OrderItem {
   note?: string;
   /** Quantity already sent to the kitchen via KOT. */
   kotSentQty: number;
+  /** Quantity already settled on earlier split bills for this order. */
+  billedQty?: number;
 }
 
 export interface Order {
@@ -87,6 +89,11 @@ export interface KotTicketItem {
   qty: number;
   isVeg: boolean;
   note?: string;
+  cancelledQty?: number;
+  cancelReason?: string;
+  /** True when this item was added as an extra/add-on to an existing table KOT session. */
+  isAddOn?: boolean;
+  addedAt?: string;
 }
 
 export interface KotTicket {
@@ -121,6 +128,10 @@ export interface Bill {
   paymentSplit?: Partial<Record<PaymentMethod, number>>;
   paidAt: string;
   staffName: string;
+  voided?: boolean;
+  voidReason?: string;
+  voidedBy?: string;
+  voidedAt?: string;
 }
 
 export interface RestaurantSettings {
@@ -131,6 +142,10 @@ export interface RestaurantSettings {
   fssai: string;
   gstPercent: number; // 5 => 2.5% CGST + 2.5% SGST
   serviceChargePercent: number;
+  upiId?: string;
+  upiPayeeName?: string;
+  /** True only for Business/Merchant VPAs (pre-fills exact `am=` in QR). Keep false for personal VPAs so BHIM & all apps accept it. */
+  upiLockAmount?: boolean;
 }
 
 export type InventoryUnit = "kg" | "g" | "L" | "ml" | "pcs";
@@ -168,5 +183,19 @@ export interface WaiterCall {
   tableId: string;
   tableName: string;
   reason: WaiterCallReason;
+  createdAt: string;
+}
+
+export type AuditAction = "CANCEL_KOT_ITEM" | "VOID_BILL";
+
+export interface AuditLog {
+  id: string;
+  action: AuditAction;
+  refLabel: string;
+  details: string;
+  amount: number;
+  reason: string;
+  requestedBy: string;
+  approvedBy: string;
   createdAt: string;
 }

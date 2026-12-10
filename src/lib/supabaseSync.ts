@@ -1,5 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
+  AuditAction,
+  AuditLog,
   Bill,
   Category,
   DiningTable,
@@ -36,6 +38,7 @@ export interface PosDataSnapshot {
   orders: Order[];
   kots: KotTicket[];
   bills: Bill[];
+  auditLogs?: AuditLog[];
   nextOrderNumber: number;
   nextKotNumber: number;
   nextBillNumber: number;
@@ -52,8 +55,51 @@ const toSettingsRow = (s: RestaurantSettings) => ({
   fssai: s.fssai,
   gst_percent: s.gstPercent,
   service_charge_percent: s.serviceChargePercent,
+  upi_id: s.upiId ?? "",
+  upi_payee_name: s.upiPayeeName ?? "",
+  upi_lock_amount: Boolean(s.upiLockAmount),
   updated_at: new Date().toISOString(),
 });
+
+const toSettingsRowNoLock = (s: RestaurantSettings) => ({
+  id: "default",
+  name: s.name,
+  address: s.address,
+  phone: s.phone,
+  gstin: s.gstin,
+  fssai: s.fssai,
+  gst_percent: s.gstPercent,
+  service_charge_percent: s.serviceChargePercent,
+  upi_id: s.upiId ?? "",
+  upi_payee_name: s.upiPayeeName ?? "",
+  updated_at: new Date().toISOString(),
+});
+
+const toLegacySettingsRow = (s: RestaurantSettings) => ({
+  id: "default",
+  name: s.name,
+  address: s.address,
+  phone: s.phone,
+  gstin: s.gstin,
+  fssai: s.fssai,
+  gst_percent: s.gstPercent,
+  service_charge_percent: s.serviceChargePercent,
+  updated_at: new Date().toISOString(),
+});
+
+async function upsertSettingsSafe(client: SupabaseClient, s: RestaurantSettings) {
+  const res = await client.from("restaurant_settings").upsert([toSettingsRow(s)]);
+  if (!res.error) return;
+  if (/upi_id|upi_payee_name|upi_lock_amount|schema cache|column/i.test(res.error.message)) {
+    // Step 2: retry with upi_id + upi_payee_name (in case only upi_lock_amount column is missing)
+    const res2 = await client.from("restaurant_settings").upsert([toSettingsRowNoLock(s)]);
+    if (!res2.error) return;
+    if (/upi_id|upi_payee_name|schema cache|column/i.test(res2.error.message)) {
+      // Step 3: legacy schema without any UPI columns
+      await client.from("restaurant_settings").upsert([toLegacySettingsRow(s)]);
+    }
+  }
+}
 
 const fromSettingsRow = (r: Record<string, unknown>): RestaurantSettings => ({
   name: String(r.name ?? ""),
@@ -63,6 +109,10 @@ const fromSettingsRow = (r: Record<string, unknown>): RestaurantSettings => ({
   fssai: String(r.fssai ?? ""),
   gstPercent: Number(r.gst_percent ?? 5),
   serviceChargePercent: Number(r.service_charge_percent ?? 0),
+  // Leave undefined when the Supabase DB hasn't run the ALTER TABLE migration yet so localStorage values are preserved
+  upiId: "upi_id" in r ? String(r.upi_id ?? "") : undefined,
+  upiPayeeName: "upi_payee_name" in r ? String(r.upi_payee_name ?? "") : undefined,
+  upiLockAmount: "upi_lock_amount" in r ? Boolean(r.upi_lock_amount) : undefined,
 });
 
 const toStaffRow = (s: Staff) => ({
@@ -261,7 +311,38 @@ const toBillRow = (b: Bill) => ({
   payment_method: b.paymentMethod,
   paid_at: b.paidAt,
   staff_name: b.staffName,
+  voided: Boolean(b.voided),
+  void_reason: b.voidReason ?? null,
+  voided_by: b.voidedBy ?? null,
+  voided_at: b.voidedAt ?? null,
 });
+
+const toLegacyBillRow = (b: Bill) => ({
+  id: b.id,
+  bill_number: b.billNumber,
+  order_id: b.orderId,
+  channel: b.channel,
+  table_name: b.tableName ?? null,
+  external_order_id: b.externalOrderId ?? null,
+  items: b.items,
+  subtotal: b.subtotal,
+  discount_percent: b.discountPercent,
+  discount_amount: b.discountAmount,
+  cgst: b.cgst,
+  sgst: b.sgst,
+  total: b.total,
+  payment_method: b.paymentMethod,
+  paid_at: b.paidAt,
+  staff_name: b.staffName,
+});
+
+async function upsertBillsSafe(client: SupabaseClient, bills: Bill[]) {
+  if (!bills.length) return;
+  const res = await client.from("bills").upsert(bills.map(toBillRow));
+  if (res.error && /voided|void_reason|voided_by|voided_at|schema cache|column/i.test(res.error.message)) {
+    await client.from("bills").upsert(bills.map(toLegacyBillRow));
+  }
+}
 
 const fromBillRow = (r: Record<string, unknown>): Bill => ({
   id: String(r.id),
@@ -280,6 +361,34 @@ const fromBillRow = (r: Record<string, unknown>): Bill => ({
   paymentMethod: r.payment_method as PaymentMethod,
   paidAt: String(r.paid_at),
   staffName: String(r.staff_name ?? "Cashier"),
+  voided: "voided" in r ? Boolean(r.voided) : undefined,
+  voidReason: "void_reason" in r && r.void_reason ? String(r.void_reason) : undefined,
+  voidedBy: "voided_by" in r && r.voided_by ? String(r.voided_by) : undefined,
+  voidedAt: "voided_at" in r && r.voided_at ? String(r.voided_at) : undefined,
+});
+
+const toAuditLogRow = (a: AuditLog) => ({
+  id: a.id,
+  action: a.action,
+  ref_label: a.refLabel,
+  details: a.details,
+  amount: a.amount,
+  reason: a.reason,
+  requested_by: a.requestedBy,
+  approved_by: a.approvedBy,
+  created_at: a.createdAt,
+});
+
+const fromAuditLogRow = (r: Record<string, unknown>): AuditLog => ({
+  id: String(r.id),
+  action: r.action as AuditAction,
+  refLabel: String(r.ref_label ?? ""),
+  details: String(r.details ?? ""),
+  amount: Number(r.amount ?? 0),
+  reason: String(r.reason ?? ""),
+  requestedBy: String(r.requested_by ?? "Staff"),
+  approvedBy: String(r.approved_by ?? "Manager"),
+  createdAt: String(r.created_at),
 });
 
 // ---------- Fetch & Auto-Seed ----------
@@ -301,6 +410,7 @@ export async function fetchAllFromSupabase(
     ordersRes,
     kotsRes,
     billsRes,
+    auditRes,
   ] = await Promise.all([
     client.from("restaurant_settings").select("*").eq("id", "default").maybeSingle(),
     client.from("staff").select("*").order("created_at", { ascending: true }),
@@ -314,6 +424,7 @@ export async function fetchAllFromSupabase(
     client.from("orders").select("*").order("created_at", { ascending: false }).limit(300),
     client.from("kot_tickets").select("*").order("created_at", { ascending: false }).limit(300),
     client.from("bills").select("*").order("paid_at", { ascending: false }).limit(500),
+    client.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(300),
   ]);
 
   const firstError = [
@@ -391,6 +502,7 @@ export async function fetchAllFromSupabase(
       orders,
       kots,
       bills,
+      auditLogs: auditRes.error ? undefined : (auditRes.data ?? []).map(fromAuditLogRow),
       nextOrderNumber: maxOrderNum + 1,
       nextKotNumber: maxKotNum + 1,
       nextBillNumber: maxBillNum + 1,
@@ -400,7 +512,7 @@ export async function fetchAllFromSupabase(
 
 export async function seedAllToSupabase(client: SupabaseClient, seed: PosDataSnapshot): Promise<void> {
   // Parents first (respecting foreign keys)
-  await client.from("restaurant_settings").upsert([toSettingsRow(seed.settings)]);
+  await upsertSettingsSafe(client, seed.settings);
   if (seed.staff.length) await client.from("staff").upsert(seed.staff.map(toStaffRow));
   if (seed.zones.length) await client.from("zones").upsert(seed.zones.map(toZoneRow));
   if (seed.categories.length) await client.from("categories").upsert(seed.categories.map(toCategoryRow));
@@ -440,7 +552,7 @@ export async function syncDiffToSupabase(
 
   // 1. Settings
   if (JSON.stringify(prev.settings) !== JSON.stringify(next.settings)) {
-    ops.push(Promise.resolve(client.from("restaurant_settings").upsert([toSettingsRow(next.settings)])));
+    ops.push(upsertSettingsSafe(client, next.settings));
   }
 
   // 2. Compute diffs for all id-keyed collections
@@ -454,6 +566,7 @@ export async function syncDiffToSupabase(
   const ordersDiff = diffById(prev.orders, next.orders);
   const kotsDiff = diffById(prev.kots, next.kots);
   const billsDiff = diffById(prev.bills, next.bills);
+  const auditDiff = diffById(prev.auditLogs ?? [], next.auditLogs ?? []);
 
   // Upsert parent tables first so FK constraints always succeed
   if (zonesDiff.upserts.length) await client.from("zones").upsert(zonesDiff.upserts.map(toZoneRow));
@@ -467,7 +580,14 @@ export async function syncDiffToSupabase(
   if (logsDiff.upserts.length) ops.push(Promise.resolve(client.from("stock_logs").upsert(logsDiff.upserts.map(toStockLogRow))));
   if (ordersDiff.upserts.length) ops.push(Promise.resolve(client.from("orders").upsert(ordersDiff.upserts.map(toOrderRow))));
   if (kotsDiff.upserts.length) ops.push(Promise.resolve(client.from("kot_tickets").upsert(kotsDiff.upserts.map(toKotRow))));
-  if (billsDiff.upserts.length) ops.push(Promise.resolve(client.from("bills").upsert(billsDiff.upserts.map(toBillRow))));
+  if (billsDiff.upserts.length) ops.push(upsertBillsSafe(client, billsDiff.upserts));
+  if (auditDiff.upserts.length) {
+    ops.push(
+      Promise.resolve(client.from("audit_logs").upsert(auditDiff.upserts.map(toAuditLogRow))).catch(() => {
+        /* ignore if audit_logs table not yet created in Supabase */
+      })
+    );
+  }
 
   // Recipes diff (per menuItemId)
   if (JSON.stringify(prev.recipes) !== JSON.stringify(next.recipes)) {
@@ -517,4 +637,5 @@ export const REALTIME_TABLES = [
   "orders",
   "kot_tickets",
   "bills",
+  "audit_logs",
 ] as const;

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { Suspense, useState } from "react";
 import { AppShell } from "@/components/AppShell";
@@ -14,15 +15,19 @@ import {
   MinusIcon,
   PlusIcon,
   PrinterIcon,
+  QrCodeIcon,
   ReceiptIcon,
   SearchIcon,
   SendIcon,
   VegBadge,
 } from "@/components/Icons";
+import { ManagerAuthModal } from "@/components/ManagerAuthModal";
+import { UpiQrCard } from "@/components/UpiQrCard";
 import { can } from "@/lib/permissions";
 import { escapeHtml, printThermalHtml } from "@/lib/print";
-import { calcTotals, useStore } from "@/lib/store";
-import type { Bill, OrderChannel, PaymentMethod } from "@/lib/types";
+import { calcItemsTotals, calcTotals, getUnbilledItems, useStore } from "@/lib/store";
+import type { Bill, OrderChannel, OrderItem, PaymentMethod } from "@/lib/types";
+import { buildUpiPaymentUri, generateUpiQrSvg, isValidUpiId } from "@/lib/upi";
 import { buildWhatsAppBillUrl } from "@/lib/whatsapp";
 
 const CHANNEL_LABEL: Record<OrderChannel, string> = {
@@ -51,6 +56,7 @@ function OrderPageInner() {
   const router = useRouter();
   const {
     orders,
+    bills,
     zones,
     tables,
     categories,
@@ -67,7 +73,9 @@ function OrderPageInner() {
     markOrderBilled,
     transferTable,
     settleOrder,
+    settlePartialOrder,
     cancelEmptyOrder,
+    cancelKotItem,
   } = useStore();
 
   const [selectedCat, setSelectedCat] = useState("ALL");
@@ -84,7 +92,11 @@ function OrderPageInner() {
     CARD: "",
   });
   const [settledBill, setSettledBill] = useState<Bill | null>(null);
+  const [settledOrderClosed, setSettledOrderClosed] = useState(true);
+  const [isItemSplitMode, setIsItemSplitMode] = useState(false);
+  const [selectedSplitQty, setSelectedSplitQty] = useState<Record<string, number>>({});
   const [customerPhone, setCustomerPhone] = useState("");
+  const [cancelTargetItem, setCancelTargetItem] = useState<OrderItem | null>(null);
 
   const order = orders.find((o) => o.id === params.id);
 
@@ -112,8 +124,35 @@ function OrderPageInner() {
   }
 
   const canBill = can(currentStaff?.role, "BILLING");
+  const unbilledItems = getUnbilledItems(order);
+  const unbilledTotalQty = unbilledItems.reduce((sum, i) => sum + i.qty, 0);
+  const orderBills = bills.filter((b) => b.orderId === order.id && !b.voided);
+  const paidSplitsTotal = orderBills.reduce((sum, b) => sum + b.total, 0);
   const totals = calcTotals(order, settings.gstPercent);
   const pendingKotCount = order.items.reduce((sum, i) => sum + Math.max(0, i.qty - i.kotSentQty), 0);
+
+  // Active items & totals for the Billing modal (supports both Full Bill and Split by Items)
+  const activeBillItems: OrderItem[] = settledBill
+    ? settledBill.items
+    : isItemSplitMode
+      ? unbilledItems
+          .map((item) => {
+            const q = Math.min(item.qty, Math.max(0, selectedSplitQty[item.id] ?? 0));
+            return q > 0 ? { ...item, qty: q } : null;
+          })
+          .filter((i): i is OrderItem => i !== null)
+      : unbilledItems;
+
+  const activeBillTotals = settledBill
+    ? {
+        subtotal: settledBill.subtotal,
+        discountAmount: settledBill.discountAmount,
+        taxable: Math.max(0, settledBill.subtotal - settledBill.discountAmount),
+        cgst: settledBill.cgst,
+        sgst: settledBill.sgst,
+        total: settledBill.total,
+      }
+    : calcItemsTotals(activeBillItems, order.discountPercent || 0, settings.gstPercent);
 
   // Track ingredients already claimed by unsent items in this order
   const pendingUsage: Record<string, number> = {};
@@ -164,13 +203,17 @@ function OrderPageInner() {
     }
   }
 
-  function openBilling() {
+  function openBilling(startInItemSplit = false) {
     if (!order) return;
-    if (order.items.length === 0) {
-      flash("Add items before generating a bill", "error");
+    if (unbilledItems.length === 0) {
+      flash("No unbilled items remaining on this order", "error");
       return;
     }
     markOrderBilled(order.id);
+    setSettledBill(null);
+    setSettledOrderClosed(true);
+    setIsItemSplitMode(startInItemSplit && unbilledTotalQty > 1);
+    setSelectedSplitQty({});
     setIsSplitMode(false);
     setSplitAmounts({ UPI: "", CASH: "", CARD: "" });
     setCustomerPhone("");
@@ -194,12 +237,16 @@ function OrderPageInner() {
     CARD: Math.max(0, Math.round(Number(splitAmounts.CARD) || 0)),
   };
   const splitSum = splitParsed.UPI + splitParsed.CASH + splitParsed.CARD;
-  const splitRemaining = totals.total - splitSum;
+  const splitRemaining = activeBillTotals.total - splitSum;
 
   function handleSettle() {
     if (!order) return;
+    if (activeBillItems.length === 0) {
+      flash("Select at least one item to bill", "error");
+      return;
+    }
     if (isSplitMode && splitRemaining !== 0) {
-      flash(`Split total (₹${splitSum}) must equal ₹${totals.total}`, "error");
+      flash(`Split total (₹${splitSum}) must equal ₹${activeBillTotals.total}`, "error");
       return;
     }
     // Auto-send any unsent items to KOT before settling if needed
@@ -211,9 +258,27 @@ function OrderPageInner() {
         return;
       }
     }
+
+    if (isItemSplitMode) {
+      const res = settlePartialOrder(
+        order.id,
+        selectedSplitQty,
+        paymentMethod,
+        isSplitMode ? splitParsed : undefined
+      );
+      if (res.ok && res.bill) {
+        setSettledBill(res.bill);
+        setSettledOrderClosed(Boolean(res.orderClosed));
+      } else {
+        flash(res.error ?? "Could not settle split bill", "error");
+      }
+      return;
+    }
+
     const res = settleOrder(order.id, paymentMethod, isSplitMode ? splitParsed : undefined);
     if (res.ok && res.bill) {
       setSettledBill(res.bill);
+      setSettledOrderClosed(true);
     } else {
       flash(res.error ?? "Could not settle bill", "error");
     }
@@ -224,19 +289,24 @@ function OrderPageInner() {
       ? `Table ${order.tableName}`
       : `${CHANNEL_LABEL[order.channel]}${order.externalOrderId ? ` #${order.externalOrderId}` : ""}`;
 
-  function handlePrintBill() {
-    if (!order) return;
+  async function handlePrintBill() {
+    if (!order || activeBillItems.length === 0) return;
     const billLabel = settledBill ? `#${settledBill.billNumber}` : `Order #${order.orderNumber}`;
+    const printSourceTitle = settledBill?.tableName
+      ? `Table ${settledBill.tableName}`
+      : isItemSplitMode && order.tableName
+        ? `Table ${order.tableName} · Split ${orderBills.length + 1}`
+        : orderTitle;
     const dateStr = new Date(settledBill?.paidAt ?? order.createdAt).toLocaleString("en-IN");
-    const itemsHtml = order.items
+    const itemsHtml = activeBillItems
       .map(
         (item) =>
           `<div class="row"><span>${escapeHtml(item.name)} x${item.qty}</span><span>${item.price * item.qty}</span></div>`
       )
       .join("");
     const discountHtml =
-      totals.discountAmount > 0
-        ? `<div class="row"><span>Discount (${order.discountPercent}%)</span><span>-Rs.${totals.discountAmount}</span></div>`
+      activeBillTotals.discountAmount > 0
+        ? `<div class="row"><span>Discount (${settledBill?.discountPercent ?? order.discountPercent}%)</span><span>-Rs.${activeBillTotals.discountAmount}</span></div>`
         : "";
     const fssaiHtml = settings.fssai ? `<div class="center sub">FSSAI: ${escapeHtml(settings.fssai)}</div>` : "";
     const paidLabel = settledBill?.paymentSplit
@@ -246,6 +316,29 @@ function OrderPageInner() {
       : settledBill?.paymentMethod;
     const paidHtml = settledBill ? `<div class="sub" style="margin-top:4px;">Paid via: ${escapeHtml(paidLabel ?? "")}</div>` : "";
 
+    // Print exact-amount UPI QR on UNPAID bills only (omitted on already-paid receipts to prevent double payment)
+    let upiQrHtml = "";
+    const qrAmount = isSplitMode && splitParsed.UPI > 0 ? splitParsed.UPI : activeBillTotals.total;
+    if (!settledBill && isValidUpiId(settings.upiId) && qrAmount > 0) {
+      try {
+        const upiUri = buildUpiPaymentUri({
+          upiId: settings.upiId!,
+          payeeName: settings.upiPayeeName || settings.name,
+          amount: qrAmount,
+          lockAmount: Boolean(settings.upiLockAmount),
+        });
+        const qrSvg = await generateUpiQrSvg(upiUri, 150);
+        upiQrHtml = `
+          <div class="divider"></div>
+          <div class="center bold" style="font-size:11px; margin-bottom:4px;">Scan &amp; Pay Rs.${Math.round(qrAmount)} via UPI</div>
+          <div class="center" style="width:140px; height:140px; margin:0 auto;">${qrSvg}</div>
+          <div class="center sub" style="margin-top:3px;">${escapeHtml(settings.upiId!.trim())}</div>
+        `;
+      } catch {
+        upiQrHtml = "";
+      }
+    }
+
     printThermalHtml(
       `
       <div class="center title">${escapeHtml(settings.name)}</div>
@@ -254,18 +347,19 @@ function OrderPageInner() {
       <div class="center sub">GSTIN: ${escapeHtml(settings.gstin)}</div>
       ${fssaiHtml}
       <div class="divider"></div>
-      <div class="sub">Bill: ${escapeHtml(billLabel)} | ${escapeHtml(orderTitle)}</div>
+      <div class="sub">Bill: ${escapeHtml(billLabel)} | ${escapeHtml(printSourceTitle)}</div>
       <div class="sub">Date: ${escapeHtml(dateStr)}</div>
       <div class="sub">Cashier: ${escapeHtml(currentStaff?.name ?? "Cashier")}</div>
       <div class="divider"></div>
       ${itemsHtml}
       <div class="divider"></div>
-      <div class="row"><span>Subtotal</span><span>Rs.${totals.subtotal}</span></div>
+      <div class="row"><span>Subtotal</span><span>Rs.${activeBillTotals.subtotal}</span></div>
       ${discountHtml}
-      <div class="row"><span>CGST (${settings.gstPercent / 2}%)</span><span>Rs.${totals.cgst.toFixed(2)}</span></div>
-      <div class="row"><span>SGST (${settings.gstPercent / 2}%)</span><span>Rs.${totals.sgst.toFixed(2)}</span></div>
-      <div class="row total"><span>TOTAL</span><span>Rs.${totals.total}</span></div>
+      <div class="row"><span>CGST (${settings.gstPercent / 2}%)</span><span>Rs.${activeBillTotals.cgst.toFixed(2)}</span></div>
+      <div class="row"><span>SGST (${settings.gstPercent / 2}%)</span><span>Rs.${activeBillTotals.sgst.toFixed(2)}</span></div>
+      <div class="row total"><span>TOTAL</span><span>Rs.${activeBillTotals.total}</span></div>
       ${paidHtml}
+      ${upiQrHtml}
       <div class="footer">Thank you! Visit again.</div>
       `,
       `Bill ${billLabel} - ${settings.name}`
@@ -286,11 +380,16 @@ function OrderPageInner() {
             <ArrowLeftIcon size={18} />
           </button>
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50">{orderTitle}</h1>
               <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-zinc-200/80 dark:bg-white/15 text-zinc-700 dark:text-zinc-200 tabular-nums">
                 Order #{order.orderNumber}
               </span>
+              {orderBills.length > 0 && (
+                <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 tabular-nums">
+                  {orderBills.length} Split{orderBills.length > 1 ? "s" : ""} Paid (₹{paidSplitsTotal})
+                </span>
+              )}
             </div>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 font-medium">
               {CHANNEL_LABEL[order.channel]} · Taken by {order.staffName}
@@ -468,6 +567,9 @@ function OrderPageInner() {
             ) : (
               order.items.map((item) => {
                 const pending = item.qty - item.kotSentQty;
+                const billedQty = item.billedQty ?? 0;
+                const cancellableSentQty = Math.max(0, item.kotSentQty - billedQty);
+                const fullyBilled = item.qty <= billedQty && billedQty > 0;
                 return (
                   <div key={item.id} className="p-4 space-y-2.5">
                     <div className="flex items-start justify-between gap-2">
@@ -476,7 +578,7 @@ function OrderPageInner() {
                           <VegBadge isVeg={item.isVeg} />
                           <span className="font-bold text-sm text-zinc-900 dark:text-zinc-50 truncate">{item.name}</span>
                         </div>
-                        <div className="flex items-center gap-1.5 mt-1 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
                           <span className="text-zinc-500 dark:text-zinc-400 tabular-nums">₹{item.price} each</span>
                           {item.kotSentQty > 0 && (
                             <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 font-bold tabular-nums">
@@ -488,6 +590,11 @@ function OrderPageInner() {
                               New: +{pending}
                             </span>
                           )}
+                          {billedQty > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200/70 font-bold tabular-nums">
+                              Paid: {billedQty}/{item.qty}
+                            </span>
+                          )}
                         </div>
                       </div>
 
@@ -495,8 +602,26 @@ function OrderPageInner() {
                         <div className="flex items-center border border-zinc-200 dark:border-white/10 rounded-xl overflow-hidden bg-white dark:bg-[#181a20] shadow-2xs">
                           <button
                             type="button"
-                            onClick={() => updateOrderItemQty(order.id, item.id, -1)}
-                            className="w-7 h-7 flex items-center justify-center bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
+                            disabled={fullyBilled}
+                            onClick={() => {
+                              if (item.qty > item.kotSentQty) {
+                                updateOrderItemQty(order.id, item.id, -1);
+                              } else if (cancellableSentQty > 0) {
+                                setCancelTargetItem(item);
+                              }
+                            }}
+                            className={`w-7 h-7 flex items-center justify-center transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+                              !fullyBilled && item.qty <= item.kotSentQty && cancellableSentQty > 0
+                                ? "bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300"
+                                : "bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200"
+                            }`}
+                            title={
+                              fullyBilled
+                                ? "Already billed — void the settled bill in Reports to reverse"
+                                : item.qty <= item.kotSentQty && cancellableSentQty > 0
+                                  ? "Requires Manager PIN to cancel sent KOT item"
+                                  : "Decrease quantity"
+                            }
                             aria-label="Decrease quantity"
                           >
                             <MinusIcon size={13} />
@@ -549,7 +674,7 @@ function OrderPageInner() {
               <span className="font-semibold tabular-nums">₹{(totals.cgst + totals.sgst).toFixed(2)}</span>
             </div>
             <div className="flex justify-between text-base font-extrabold text-zinc-900 dark:text-zinc-50 pt-2 border-t border-zinc-200/80 dark:border-white/10">
-              <span>Grand Total</span>
+              <span>{orderBills.length > 0 ? "Balance Due" : "Grand Total"}</span>
               <span className="tabular-nums">₹{totals.total}</span>
             </div>
 
@@ -568,15 +693,26 @@ function OrderPageInner() {
               </button>
 
               {canBill && (
-                <button
-                  type="button"
-                  disabled={order.items.length === 0}
-                  onClick={openBilling}
-                  className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.99] disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all tabular-nums"
-                >
-                  <ReceiptIcon size={16} />
-                  <span>Generate Bill &amp; Pay (₹{totals.total})</span>
-                </button>
+                <div className={unbilledTotalQty > 1 ? "grid grid-cols-1 sm:grid-cols-5 gap-2" : ""}>
+                  <button
+                    type="button"
+                    disabled={unbilledItems.length === 0}
+                    onClick={() => openBilling(false)}
+                    className={`${unbilledTotalQty > 1 ? "sm:col-span-3" : "w-full"} py-3 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.99] disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all tabular-nums`}
+                  >
+                    <ReceiptIcon size={16} />
+                    <span>{orderBills.length > 0 ? `Bill Balance (₹${totals.total})` : `Bill & Pay (₹${totals.total})`}</span>
+                  </button>
+                  {unbilledTotalQty > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => openBilling(true)}
+                      className="sm:col-span-2 py-3 px-3 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-300 dark:border-white/15 hover:bg-zinc-100 dark:hover:bg-white/10 active:scale-[0.99] text-zinc-900 dark:text-zinc-50 font-bold text-sm flex items-center justify-center gap-1.5 shadow-2xs transition-all"
+                    >
+                      <span>Split Bill</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -586,8 +722,8 @@ function OrderPageInner() {
       {/* Bill & Payment Modal */}
       {showBillModal && (
         <div className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden">
-            <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between">
+          <div className="w-full max-w-md max-h-[92vh] flex flex-col bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden">
+            <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between shrink-0">
               <div>
                 <h2 className="text-lg font-extrabold tracking-tight">
                   {settledBill ? `Bill #${settledBill.billNumber} Paid` : `Bill — ${orderTitle}`}
@@ -598,7 +734,7 @@ function OrderPageInner() {
                 type="button"
                 onClick={() => {
                   setShowBillModal(false);
-                  if (settledBill) router.push("/tables");
+                  if (settledBill && settledOrderClosed) router.push("/tables");
                 }}
                 className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
                 aria-label="Close"
@@ -607,18 +743,138 @@ function OrderPageInner() {
               </button>
             </div>
 
-            <div className="p-6 space-y-4">
-              {/* Itemized List */}
-              <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/10 text-sm">
-                {order.items.map((item) => (
-                  <div key={item.id} className="py-1.5 flex justify-between">
-                    <span className="text-zinc-700 dark:text-zinc-200">
-                      {item.name} × {item.qty}
+            <div className="p-6 space-y-4 overflow-y-auto">
+              {/* Full Bill vs Split by Items Mode Toggle (only before payment) */}
+              {!settledBill && unbilledTotalQty > 1 && (
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-zinc-100 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsItemSplitMode(false);
+                      setIsSplitMode(false);
+                      setSplitAmounts({ UPI: "", CASH: "", CARD: "" });
+                    }}
+                    className={`py-2 rounded-xl text-xs font-extrabold transition-all ${
+                      !isItemSplitMode
+                        ? "bg-white dark:bg-[#181a20] text-zinc-900 dark:text-zinc-50 shadow-xs"
+                        : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                    }`}
+                  >
+                    {orderBills.length > 0 ? "Remaining Full Bill" : "Full Bill"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsItemSplitMode(true);
+                      setIsSplitMode(false);
+                      setSplitAmounts({ UPI: "", CASH: "", CARD: "" });
+                    }}
+                    className={`py-2 rounded-xl text-xs font-extrabold transition-all ${
+                      isItemSplitMode
+                        ? "bg-white dark:bg-[#181a20] text-zinc-900 dark:text-zinc-50 shadow-xs"
+                        : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                    }`}
+                  >
+                    Split by Items (Guest {orderBills.length + 1})
+                  </button>
+                </div>
+              )}
+
+              {/* Itemized List / Split Picker */}
+              {!settledBill && isItemSplitMode ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-zinc-600 dark:text-zinc-400">
+                      Select dishes for Guest {orderBills.length + 1}
                     </span>
-                    <span className="font-semibold text-zinc-900 dark:text-zinc-50 tabular-nums">₹{item.price * item.qty}</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const all: Record<string, number> = {};
+                          for (const item of unbilledItems) all[item.id] = item.qty;
+                          setSelectedSplitQty(all);
+                        }}
+                        className="font-bold text-red-600 dark:text-red-400 hover:underline"
+                      >
+                        Select All
+                      </button>
+                      <span className="text-zinc-300 dark:text-zinc-600">·</span>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSplitQty({})}
+                        className="font-bold text-zinc-500 dark:text-zinc-400 hover:underline"
+                      >
+                        Clear
+                      </button>
+                    </div>
                   </div>
-                ))}
-              </div>
+                  <div className="max-h-48 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/10 rounded-2xl border border-zinc-200/80 dark:border-white/10 px-3 bg-zinc-50/50 dark:bg-white/[0.02]">
+                    {unbilledItems.map((item) => {
+                      const picked = Math.min(item.qty, Math.max(0, selectedSplitQty[item.id] ?? 0));
+                      return (
+                        <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
+                          <div className="min-w-0">
+                            <div className="font-bold text-zinc-900 dark:text-zinc-50 truncate">{item.name}</div>
+                            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                              ₹{item.price} · {item.qty} unbilled
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <div className="flex items-center border border-zinc-200 dark:border-white/15 rounded-xl overflow-hidden bg-white dark:bg-[#181a20]">
+                              <button
+                                type="button"
+                                disabled={picked <= 0}
+                                onClick={() =>
+                                  setSelectedSplitQty((prev) => ({
+                                    ...prev,
+                                    [item.id]: Math.max(0, (prev[item.id] ?? 0) - 1),
+                                  }))
+                                }
+                                className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                                aria-label={`Remove ${item.name} from split bill`}
+                              >
+                                <MinusIcon size={13} />
+                              </button>
+                              <span className="w-8 text-center text-xs font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">
+                                {picked}/{item.qty}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={picked >= item.qty}
+                                onClick={() =>
+                                  setSelectedSplitQty((prev) => ({
+                                    ...prev,
+                                    [item.id]: Math.min(item.qty, (prev[item.id] ?? 0) + 1),
+                                  }))
+                                }
+                                className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                                aria-label={`Add ${item.name} to split bill`}
+                              >
+                                <PlusIcon size={13} />
+                              </button>
+                            </div>
+                            <span className="w-14 text-right font-bold text-zinc-900 dark:text-zinc-50 tabular-nums">
+                              ₹{item.price * picked}
+                            </span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/10 text-sm">
+                  {activeBillItems.map((item) => (
+                    <div key={item.id} className="py-1.5 flex justify-between">
+                      <span className="text-zinc-700 dark:text-zinc-200">
+                        {item.name} × {item.qty}
+                      </span>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-50 tabular-nums">₹{item.price * item.qty}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {/* Discount Input (only before payment) */}
               {!settledBill && (
@@ -647,25 +903,25 @@ function OrderPageInner() {
               <div className="bg-zinc-50 dark:bg-white/5 rounded-2xl p-4 space-y-1 text-xs border border-zinc-200/80 dark:border-white/10">
                 <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
                   <span>Subtotal</span>
-                  <span className="tabular-nums">₹{totals.subtotal}</span>
+                  <span className="tabular-nums">₹{activeBillTotals.subtotal}</span>
                 </div>
-                {totals.discountAmount > 0 && (
+                {activeBillTotals.discountAmount > 0 && (
                   <div className="flex justify-between text-emerald-700 dark:text-emerald-300">
-                    <span>Discount ({order.discountPercent}%)</span>
-                    <span className="tabular-nums">-₹{totals.discountAmount}</span>
+                    <span>Discount ({settledBill?.discountPercent ?? order.discountPercent}%)</span>
+                    <span className="tabular-nums">-₹{activeBillTotals.discountAmount}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
                   <span>CGST ({settings.gstPercent / 2}%)</span>
-                  <span className="tabular-nums">₹{totals.cgst.toFixed(2)}</span>
+                  <span className="tabular-nums">₹{activeBillTotals.cgst.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
                   <span>SGST ({settings.gstPercent / 2}%)</span>
-                  <span className="tabular-nums">₹{totals.sgst.toFixed(2)}</span>
+                  <span className="tabular-nums">₹{activeBillTotals.sgst.toFixed(2)}</span>
                 </div>
                 <div className="flex justify-between text-lg font-extrabold text-zinc-900 dark:text-zinc-50 pt-2 border-t border-zinc-200 dark:border-white/10">
                   <span>Total Payable</span>
-                  <span className="tabular-nums">₹{totals.total}</span>
+                  <span className="tabular-nums">₹{activeBillTotals.total}</span>
                 </div>
               </div>
 
@@ -697,10 +953,10 @@ function OrderPageInner() {
                         onClick={() => {
                           setIsSplitMode(true);
                           if (!splitAmounts.UPI && !splitAmounts.CASH && !splitAmounts.CARD) {
-                            const half = Math.floor(totals.total / 2);
+                            const half = Math.floor(activeBillTotals.total / 2);
                             setSplitAmounts({
                               CASH: String(half),
-                              UPI: String(totals.total - half),
+                              UPI: String(activeBillTotals.total - half),
                               CARD: "",
                             });
                           }
@@ -738,7 +994,7 @@ function OrderPageInner() {
                         </div>
                         <div className="flex items-center justify-between text-xs font-bold">
                           <span className="text-zinc-500 dark:text-zinc-400">
-                            Entered: ₹{splitSum} / ₹{totals.total}
+                            Entered: ₹{splitSum} / ₹{activeBillTotals.total}
                           </span>
                           <span
                             className={
@@ -756,25 +1012,67 @@ function OrderPageInner() {
                         </div>
                       </div>
                     )}
+
+                    {/* Dynamic Exact-Amount UPI QR Code */}
+                    {(() => {
+                      const upiAmount = isSplitMode ? splitParsed.UPI : paymentMethod === "UPI" ? activeBillTotals.total : 0;
+                      if (upiAmount <= 0) return null;
+                      if (isValidUpiId(settings.upiId)) {
+                        return (
+                          <div className="mt-3">
+                            <UpiQrCard
+                              compact
+                              upiId={settings.upiId!}
+                              payeeName={settings.upiPayeeName || settings.name}
+                              amount={upiAmount}
+                              lockAmount={Boolean(settings.upiLockAmount)}
+                              note={`Order #${order.orderNumber} - ${orderTitle}`}
+                              subtitle={isSplitMode ? "Split UPI portion" : undefined}
+                            />
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="mt-3 p-3 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-dashed border-zinc-300 dark:border-white/15 flex items-center justify-between gap-2 text-xs">
+                          <div className="flex items-center gap-2 text-zinc-600 dark:text-zinc-300">
+                            <QrCodeIcon size={15} className="shrink-0 text-zinc-400" />
+                            <span>Add your UPI ID in Bill Settings to auto-show a scannable QR.</span>
+                          </div>
+                          {currentStaff && can(currentStaff.role, "MANAGE_STAFF") && (
+                            <Link
+                              href="/admin/staff?tab=settings"
+                              className="shrink-0 font-bold text-red-600 dark:text-red-400 hover:underline"
+                            >
+                              Set up
+                            </Link>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div className="flex gap-2 pt-1">
                     <button
                       type="button"
+                      disabled={activeBillItems.length === 0}
                       onClick={handlePrintBill}
-                      className="px-4 py-3 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-800 dark:text-zinc-100 font-bold text-sm flex items-center gap-1.5 transition-colors"
+                      className="px-4 py-3 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 disabled:opacity-40 text-zinc-800 dark:text-zinc-100 font-bold text-sm flex items-center gap-1.5 transition-colors"
                     >
                       <PrinterIcon size={16} />
                       <span>Print</span>
                     </button>
                     <button
                       type="button"
-                      disabled={isSplitMode && splitRemaining !== 0}
+                      disabled={activeBillItems.length === 0 || (isSplitMode && splitRemaining !== 0)}
                       onClick={handleSettle}
                       className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-xs transition-all"
                     >
                       <CheckIcon size={16} />
-                      <span>Mark Paid ({isSplitMode ? "Split" : paymentMethod})</span>
+                      <span>
+                        {isItemSplitMode
+                          ? `Pay Split ₹${activeBillTotals.total} (${isSplitMode ? "Split" : paymentMethod})`
+                          : `Mark Paid (${isSplitMode ? "Split" : paymentMethod})`}
+                      </span>
                     </button>
                   </div>
                 </>
@@ -789,7 +1087,10 @@ function OrderPageInner() {
                             .map(([m, amt]) => `${m} ₹${amt}`)
                             .join(" + ")
                         : settledBill.paymentMethod}
-                      . Table is now available.
+                      .{" "}
+                      {settledOrderClosed
+                        ? "Table is now available."
+                        : `Remaining items stay open on ${orderTitle}.`}
                     </span>
                   </div>
 
@@ -839,10 +1140,20 @@ function OrderPageInner() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => router.push("/tables")}
+                      onClick={() => {
+                        if (settledOrderClosed) {
+                          router.push("/tables");
+                        } else {
+                          setSettledBill(null);
+                          setSelectedSplitQty({});
+                          setIsSplitMode(false);
+                          setSplitAmounts({ UPI: "", CASH: "", CARD: "" });
+                          setShowBillModal(false);
+                        }
+                      }}
                       className="px-5 py-3 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm transition-colors"
                     >
-                      Done
+                      {settledOrderClosed ? "Done" : "Back to Order"}
                     </button>
                   </div>
                 </div>
@@ -911,6 +1222,36 @@ function OrderPageInner() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Manager PIN Approval Modal for Cancelling Already-Sent KOT Item */}
+      {cancelTargetItem && (
+        <ManagerAuthModal
+          title="Cancel Sent KOT Item"
+          subtitle={`${orderTitle} · Order #${order.orderNumber}`}
+          impactLabel={`Cancel 1× ${cancelTargetItem.name} (₹${cancelTargetItem.price}) already sent to kitchen`}
+          maxQty={Math.max(1, cancelTargetItem.kotSentQty - (cancelTargetItem.billedQty ?? 0))}
+          itemName={cancelTargetItem.name}
+          unitPrice={cancelTargetItem.price}
+          quickReasons={[
+            "Customer changed mind",
+            "Wrong item punched",
+            "Kitchen out of stock",
+            "Long wait time",
+          ]}
+          confirmLabel="Approve & Cancel Item"
+          onConfirm={(reason, pin, qty) => {
+            const res = cancelKotItem(order.id, cancelTargetItem.id, reason, pin, qty);
+            if (res.ok) {
+              flash(
+                `Cancelled ${res.cancelledQty ?? qty}× ${cancelTargetItem.name} (approved by ${res.approvedBy})`,
+                "ok"
+              );
+            }
+            return res;
+          }}
+          onClose={() => setCancelTargetItem(null)}
+        />
       )}
     </AppShell>
   );

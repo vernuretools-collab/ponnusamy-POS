@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { BellIcon, BellOffIcon, CheckIcon, ChefHatIcon, ClockIcon, PrinterIcon, VegBadge } from "@/components/Icons";
+import { AlertTriangleIcon, BellIcon, BellOffIcon, CheckIcon, ChefHatIcon, ClockIcon, PrinterIcon, VegBadge } from "@/components/Icons";
 import { can } from "@/lib/permissions";
 import { escapeHtml, printThermalHtml } from "@/lib/print";
 import { playKitchenKotBell, unlockAudio } from "@/lib/sound";
@@ -37,6 +37,8 @@ export default function KitchenPage() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [alertBanner, setAlertBanner] = useState<string | null>(null);
   const seenKotIdsRef = useRef<Set<string> | null>(null);
+  const seenCancelCountsRef = useRef<Map<string, number> | null>(null);
+  const seenItemCountsRef = useRef<Map<string, number> | null>(null);
 
   useEffect(() => {
     setNowMs(Date.now());
@@ -50,15 +52,70 @@ export default function KitchenPage() {
     return () => clearInterval(id);
   }, []);
 
-  // Ring kitchen bell whenever a brand-new KOT arrives (skip initial load)
+  // Ring kitchen bell whenever a brand-new KOT arrives, an add-on is appended, OR an active KOT item is cancelled
   useEffect(() => {
     if (!ready) return;
-    if (seenKotIdsRef.current === null) {
+    if (
+      seenKotIdsRef.current === null ||
+      seenCancelCountsRef.current === null ||
+      seenItemCountsRef.current === null
+    ) {
       seenKotIdsRef.current = new Set(kots.map((k) => k.id));
+      seenCancelCountsRef.current = new Map(
+        kots.map((k) => [k.id, k.items.reduce((s, i) => s + (i.cancelledQty ?? 0), 0)])
+      );
+      seenItemCountsRef.current = new Map(kots.map((k) => [k.id, k.items.length]));
       return;
     }
+
     const newlyArrived = kots.filter((k) => k.status === "NEW" && !seenKotIdsRef.current!.has(k.id));
-    for (const k of kots) seenKotIdsRef.current.add(k.id);
+    let newlyCancelledKot: KotTicket | null = null;
+    let newlyAddedOnKot: KotTicket | null = null;
+
+    for (const k of kots) {
+      const wasSeen = seenKotIdsRef.current.has(k.id);
+      seenKotIdsRef.current.add(k.id);
+
+      const cancelSum = k.items.reduce((s, i) => s + (i.cancelledQty ?? 0), 0);
+      const prevCancelSum = seenCancelCountsRef.current.get(k.id) ?? 0;
+      if (cancelSum > prevCancelSum && k.status !== "SERVED" && !newlyCancelledKot) {
+        newlyCancelledKot = k;
+      }
+      seenCancelCountsRef.current.set(k.id, cancelSum);
+
+      const prevItemCount = seenItemCountsRef.current.get(k.id) ?? 0;
+      if (wasSeen && k.items.length > prevItemCount && k.status !== "SERVED" && !newlyAddedOnKot) {
+        newlyAddedOnKot = k;
+      }
+      seenItemCountsRef.current.set(k.id, k.items.length);
+    }
+
+    if (newlyCancelledKot) {
+      if (soundEnabled) playKitchenKotBell();
+      const src =
+        newlyCancelledKot.channel === "DINE_IN"
+          ? `Table ${newlyCancelledKot.tableName}`
+          : `${newlyCancelledKot.channel}${newlyCancelledKot.externalOrderId ? ` #${newlyCancelledKot.externalOrderId}` : ""}`;
+      const cancelledDish = newlyCancelledKot.items.find((i) => (i.cancelledQty ?? 0) > 0);
+      setAlertBanner(
+        `STOP COOKING — ${cancelledDish ? cancelledDish.name : "Item"} cancelled on KOT #${newlyCancelledKot.kotNumber} (${src})${
+          cancelledDish?.cancelReason ? ` · ${cancelledDish.cancelReason}` : ""
+        }`
+      );
+      const t = setTimeout(() => setAlertBanner(null), 10000);
+      return () => clearTimeout(t);
+    }
+
+    if (newlyAddedOnKot) {
+      if (soundEnabled) playKitchenKotBell();
+      const src =
+        newlyAddedOnKot.channel === "DINE_IN"
+          ? `Table ${newlyAddedOnKot.tableName}`
+          : `${newlyAddedOnKot.channel}${newlyAddedOnKot.externalOrderId ? ` #${newlyAddedOnKot.externalOrderId}` : ""}`;
+      setAlertBanner(`ADD-ON ORDER — Extra items added to KOT #${newlyAddedOnKot.kotNumber} (${src})`);
+      const t = setTimeout(() => setAlertBanner(null), 8000);
+      return () => clearTimeout(t);
+    }
 
     if (newlyArrived.length > 0) {
       if (soundEnabled) playKitchenKotBell();
@@ -94,13 +151,22 @@ export default function KitchenPage() {
     const label = kot.channel === "DINE_IN" ? `TABLE ${kot.tableName}` : kot.channel;
     const refHtml = kot.externalOrderId ? `<div class="center sub">Ref: #${escapeHtml(kot.externalOrderId)}</div>` : "";
     const itemsHtml = kot.items
-      .map(
-        (item) =>
-          `<div style="margin-bottom:4px;">
-            <div class="row bold"><span>${escapeHtml(item.name)}</span><span>x${item.qty}</span></div>
+      .map((item) => {
+        const cancelled = item.cancelledQty ?? 0;
+        const remaining = Math.max(0, item.qty - cancelled);
+        const statusTag =
+          remaining === 0
+            ? " [CANCELLED - DO NOT COOK]"
+            : cancelled > 0
+              ? ` (${cancelled} cancelled)`
+              : "";
+        const addOnTag = item.isAddOn && remaining > 0 ? " [ADD-ON]" : "";
+        return `<div style="margin-bottom:4px;">
+            <div class="row bold"><span>${escapeHtml(item.name)}${escapeHtml(addOnTag)}${escapeHtml(statusTag)}</span><span>x${remaining}</span></div>
             ${item.note ? `<div class="note">* ${escapeHtml(item.note)}</div>` : ""}
-          </div>`
-      )
+            ${cancelled > 0 && item.cancelReason ? `<div class="note">! Cancelled: ${escapeHtml(item.cancelReason)}</div>` : ""}
+          </div>`;
+      })
       .join("");
 
     printThermalHtml(
@@ -216,15 +282,20 @@ export default function KitchenPage() {
               kot.channel === "DINE_IN"
                 ? `Table ${kot.tableName}`
                 : `${kot.channel}${kot.externalOrderId ? ` #${kot.externalOrderId}` : ""}`;
+            const hasCancellations = kot.items.some((i) => (i.cancelledQty ?? 0) > 0);
+            const allCancelled =
+              kot.items.length > 0 && kot.items.every((i) => (i.cancelledQty ?? 0) >= i.qty);
 
             return (
               <div
                 key={kot.id}
-                className="pos-card pos-card-hover rounded-2xl overflow-hidden flex flex-col justify-between"
+                className={`pos-card pos-card-hover rounded-2xl overflow-hidden flex flex-col justify-between ${
+                  hasCancellations && kot.status !== "SERVED" ? "ring-2 ring-red-500/80" : ""
+                }`}
               >
                 <div>
                   {/* Ticket Header */}
-                  <div className={`px-4 py-3.5 flex items-center justify-between gap-2 ${meta.header}`}>
+                  <div className={`px-4 py-3.5 flex items-center justify-between gap-2 ${allCancelled ? "bg-zinc-900 text-white" : meta.header}`}>
                     <div>
                       <div className="font-extrabold text-[15px] leading-tight tabular-nums">
                         KOT #{kot.kotNumber} · {title}
@@ -234,31 +305,78 @@ export default function KitchenPage() {
                         <span>{elapsed === 0 ? "Just now" : `${elapsed}m ago`}</span>
                       </div>
                     </div>
-                    <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${CHANNEL_BADGE[kot.channel]}`}>
-                      {meta.label}
+                    <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${allCancelled ? "bg-red-600 text-white" : CHANNEL_BADGE[kot.channel]}`}>
+                      {allCancelled ? "Cancelled" : meta.label}
                     </span>
                   </div>
 
+                  {allCancelled && kot.status !== "SERVED" && (
+                    <div className="px-4 py-2 bg-red-600 text-white text-[11px] font-extrabold flex items-center gap-1.5">
+                      <AlertTriangleIcon size={14} className="shrink-0" />
+                      <span>ALL ITEMS CANCELLED — DO NOT COOK</span>
+                    </div>
+                  )}
+
                   {/* Ticket Items */}
                   <div className="p-4 divide-y divide-zinc-100 dark:divide-white/10">
-                    {kot.items.map((item, idx) => (
-                      <div key={idx} className="py-2.5 first:pt-0 last:pb-0">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <VegBadge isVeg={item.isVeg} />
-                            <span className="font-bold text-sm text-zinc-900 dark:text-zinc-50">{item.name}</span>
+                    {kot.items.map((item, idx) => {
+                      const cancelled = item.cancelledQty ?? 0;
+                      const remaining = Math.max(0, item.qty - cancelled);
+                      const isFullyCancelled = remaining === 0;
+                      return (
+                        <div
+                          key={idx}
+                          className={`py-2.5 first:pt-0 last:pb-0 ${isFullyCancelled ? "opacity-75" : ""}`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <VegBadge isVeg={item.isVeg} />
+                              <span
+                                className={`font-bold text-sm ${
+                                  isFullyCancelled
+                                    ? "line-through text-red-700 dark:text-red-400"
+                                    : "text-zinc-900 dark:text-zinc-50"
+                                }`}
+                              >
+                                {item.name}
+                              </span>
+                              {item.isAddOn && !isFullyCancelled && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-extrabold shrink-0">
+                                  ADD-ON
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`text-base font-extrabold shrink-0 tabular-nums ${
+                                isFullyCancelled
+                                  ? "line-through text-zinc-400"
+                                  : "text-red-600"
+                              }`}
+                            >
+                              ×{isFullyCancelled ? item.qty : remaining}
+                            </span>
                           </div>
-                          <span className="text-base font-extrabold text-red-600 shrink-0 tabular-nums">
-                            ×{item.qty}
-                          </span>
+
+                          {cancelled > 0 && (
+                            <div className="mt-1.5 ml-6 text-[11px] font-extrabold text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 rounded-xl px-2.5 py-1 flex items-center gap-1.5">
+                              <AlertTriangleIcon size={13} className="shrink-0" />
+                              <span>
+                                {isFullyCancelled
+                                  ? "STOP COOKING · CANCELLED"
+                                  : `${cancelled} CANCELLED · COOK ONLY ${remaining}`}
+                                {item.cancelReason ? ` (${item.cancelReason})` : ""}
+                              </span>
+                            </div>
+                          )}
+
+                          {item.note && !isFullyCancelled && (
+                            <div className="mt-1.5 ml-6 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 rounded-xl px-2.5 py-1">
+                              Note: {item.note}
+                            </div>
+                          )}
                         </div>
-                        {item.note && (
-                          <div className="mt-1.5 ml-6 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 rounded-xl px-2.5 py-1">
-                            Note: {item.note}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -273,35 +391,47 @@ export default function KitchenPage() {
                     <PrinterIcon size={16} />
                   </button>
 
-                  {canUpdate && kot.status === "NEW" && (
-                    <button
-                      type="button"
-                      onClick={() => updateKotStatus(kot.id, "PREPARING")}
-                      className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-white text-xs font-extrabold shadow-xs transition-all"
-                    >
-                      Start Preparing
-                    </button>
-                  )}
-
-                  {canUpdate && kot.status === "PREPARING" && (
-                    <button
-                      type="button"
-                      onClick={() => updateKotStatus(kot.id, "READY")}
-                      className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1 shadow-xs transition-all"
-                    >
-                      <CheckIcon size={14} />
-                      <span>Mark Ready</span>
-                    </button>
-                  )}
-
-                  {canUpdate && kot.status === "READY" && (
+                  {canUpdate && allCancelled && kot.status !== "SERVED" ? (
                     <button
                       type="button"
                       onClick={() => updateKotStatus(kot.id, "SERVED")}
-                      className="flex-1 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white text-xs font-extrabold shadow-xs transition-all"
+                      className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs font-extrabold shadow-xs transition-all"
                     >
-                      Mark Served
+                      Acknowledge &amp; Clear
                     </button>
+                  ) : (
+                    <>
+                      {canUpdate && kot.status === "NEW" && (
+                        <button
+                          type="button"
+                          onClick={() => updateKotStatus(kot.id, "PREPARING")}
+                          className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-[0.98] text-white text-xs font-extrabold shadow-xs transition-all"
+                        >
+                          Start Preparing
+                        </button>
+                      )}
+
+                      {canUpdate && kot.status === "PREPARING" && (
+                        <button
+                          type="button"
+                          onClick={() => updateKotStatus(kot.id, "READY")}
+                          className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs font-extrabold flex items-center justify-center gap-1 shadow-xs transition-all"
+                        >
+                          <CheckIcon size={14} />
+                          <span>Mark Ready</span>
+                        </button>
+                      )}
+
+                      {canUpdate && kot.status === "READY" && (
+                        <button
+                          type="button"
+                          onClick={() => updateKotStatus(kot.id, "SERVED")}
+                          className="flex-1 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white text-xs font-extrabold shadow-xs transition-all"
+                        >
+                          Mark Served
+                        </button>
+                      )}
+                    </>
                   )}
 
                   {!canUpdate && (

@@ -20,6 +20,7 @@ import {
   type PosDataSnapshot,
 } from "./supabaseSync";
 import type {
+  AuditLog,
   Bill,
   Category,
   DiningTable,
@@ -29,6 +30,7 @@ import type {
   MenuItem,
   Order,
   OrderChannel,
+  OrderItem,
   PaymentMethod,
   RecipeLine,
   RestaurantSettings,
@@ -56,6 +58,7 @@ const SEED: Data = {
   orders: [],
   kots: [],
   bills: [],
+  auditLogs: [],
   nextOrderNumber: 101,
   nextKotNumber: 1,
   nextBillNumber: 1001,
@@ -68,13 +71,30 @@ const SESSION_KEY = "ponnusami-pos:session";
 
 export const uid = (p: string) => `${p}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-export function calcTotals(order: Order, gstPercent: number) {
-  const subtotal = order.items.reduce((sum, item) => sum + item.price * item.qty, 0);
-  const discountAmount = Math.round((subtotal * (order.discountPercent || 0)) / 100);
+export function getUnbilledItems(order: Order): OrderItem[] {
+  return order.items
+    .map((item) => {
+      const remaining = Math.max(0, item.qty - (item.billedQty ?? 0));
+      return remaining > 0 ? { ...item, qty: remaining } : null;
+    })
+    .filter((i): i is OrderItem => i !== null);
+}
+
+export function calcItemsTotals(
+  items: Pick<OrderItem, "price" | "qty">[],
+  discountPercent: number,
+  gstPercent: number
+) {
+  const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0);
+  const discountAmount = Math.round((subtotal * (discountPercent || 0)) / 100);
   const taxable = Math.max(0, subtotal - discountAmount);
   const halfGst = Number(((taxable * (gstPercent / 2)) / 100).toFixed(2));
   const total = Math.round(taxable + halfGst * 2);
   return { subtotal, discountAmount, taxable, cgst: halfGst, sgst: halfGst, total };
+}
+
+export function calcTotals(order: Order, gstPercent: number) {
+  return calcItemsTotals(getUnbilledItems(order), order.discountPercent || 0, gstPercent);
 }
 
 interface Store extends Data {
@@ -122,8 +142,29 @@ interface Store extends Data {
     method: PaymentMethod,
     paymentSplit?: Partial<Record<PaymentMethod, number>>
   ) => { ok: boolean; bill?: Bill; error?: string };
+  settlePartialOrder: (
+    orderId: string,
+    selectedQtyByItemId: Record<string, number>,
+    method: PaymentMethod,
+    paymentSplit?: Partial<Record<PaymentMethod, number>>
+  ) => { ok: boolean; bill?: Bill; orderClosed?: boolean; error?: string };
   cancelEmptyOrder: (orderId: string) => void;
   importOnlineOrder: (order: Order, kot: KotTicket) => void;
+
+  // Anti-Theft Void / Cancel KOT & Bill Audit Log
+  auditLogs: AuditLog[];
+  cancelKotItem: (
+    orderId: string,
+    itemId: string,
+    reason: string,
+    managerPin: string,
+    cancelQty?: number
+  ) => { ok: boolean; error?: string; approvedBy?: string; cancelledQty?: number };
+  voidBill: (
+    billId: string,
+    reason: string,
+    managerPin: string
+  ) => { ok: boolean; error?: string; approvedBy?: string };
 
   // Staff & Restaurant Settings
   addStaff: (member: Omit<Staff, "id">) => { ok: boolean; error?: string };
@@ -196,7 +237,41 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
 
     const applyRemoteSnapshot = (snapshot: Data) => {
-      const fresh: Data = { ...snapshot };
+      const localSettings = latestDataRef.current.settings;
+      const mergedSettings = {
+        ...snapshot.settings,
+        upiId: snapshot.settings.upiId !== undefined ? snapshot.settings.upiId : localSettings.upiId,
+        upiPayeeName:
+          snapshot.settings.upiPayeeName !== undefined
+            ? snapshot.settings.upiPayeeName
+            : localSettings.upiPayeeName,
+        upiLockAmount:
+          snapshot.settings.upiLockAmount !== undefined
+            ? snapshot.settings.upiLockAmount
+            : localSettings.upiLockAmount,
+      };
+      const localBillsById = new Map(latestDataRef.current.bills.map((b) => [b.id, b]));
+      const mergedBills = snapshot.bills.map((b) => {
+        if (b.voided !== undefined) return b;
+        const local = localBillsById.get(b.id);
+        return local?.voided
+          ? {
+              ...b,
+              voided: local.voided,
+              voidReason: local.voidReason,
+              voidedBy: local.voidedBy,
+              voidedAt: local.voidedAt,
+            }
+          : b;
+      });
+      const mergedAuditLogs =
+        snapshot.auditLogs !== undefined ? snapshot.auditLogs : (latestDataRef.current.auditLogs ?? []);
+      const fresh: Data = {
+        ...snapshot,
+        settings: mergedSettings,
+        bills: mergedBills,
+        auditLogs: mergedAuditLogs,
+      };
       lastRemoteRef.current = fresh;
       prevDataRef.current = fresh;
       latestDataRef.current = fresh;
@@ -687,8 +762,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               .map((i) => {
                 if (i.id !== itemId) return i;
                 const nextQty = i.qty + delta;
-                // Don't reduce below already-sent KOT qty unless admin/manager
-                const minQty = currentStaff?.role === "ADMIN" || currentStaff?.role === "MANAGER" ? 0 : i.kotSentQty;
+                // Never reduce below already-sent KOT qty or already-billed qty silently
+                const minQty = Math.max(i.kotSentQty, i.billedQty ?? 0);
                 return { ...i, qty: Math.max(minQty, nextQty) };
               })
               .filter((i) => i.qty > 0);
@@ -733,20 +808,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
 
         const now = new Date().toISOString();
-        const kotNumber = data.nextKotNumber;
-        const ticket: KotTicket = {
-          id: uid("kot"),
-          kotNumber,
-          orderId: order.id,
-          orderNumber: order.orderNumber,
-          channel: order.channel,
-          tableName: order.tableName,
-          externalOrderId: order.externalOrderId,
-          items: pendingItems,
-          status: "NEW",
-          createdAt: now,
-          updatedAt: now,
-        };
+        const existingKot = data.kots.find((k) => k.orderId === order.id);
+        const kotNumber = existingKot ? existingKot.kotNumber : data.nextKotNumber;
+        const ticket: KotTicket = existingKot
+          ? {
+              ...existingKot,
+              tableName: order.tableName,
+              items: [
+                ...existingKot.items,
+                ...pendingItems.map((pi) => ({ ...pi, isAddOn: true, addedAt: now })),
+              ],
+              status: "NEW",
+              updatedAt: now,
+            }
+          : {
+              id: uid("kot"),
+              kotNumber,
+              orderId: order.id,
+              orderNumber: order.orderNumber,
+              channel: order.channel,
+              tableName: order.tableName,
+              externalOrderId: order.externalOrderId,
+              items: pendingItems,
+              status: "NEW",
+              createdAt: now,
+              updatedAt: now,
+            };
 
         // Compute automatic ingredient deductions from recipes
         const deductions: Record<string, number> = {};
@@ -800,8 +887,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
           return {
             ...d,
-            kots: [ticket, ...d.kots],
-            nextKotNumber: d.nextKotNumber + 1,
+            kots: existingKot
+              ? [ticket, ...d.kots.filter((k) => k.id !== existingKot.id)]
+              : [ticket, ...d.kots],
+            nextKotNumber: existingKot ? d.nextKotNumber : d.nextKotNumber + 1,
             inventory: nextInventory,
             stockLogs: [...newLogs, ...d.stockLogs].slice(0, 150),
             orders: d.orders.map((o) =>
@@ -880,9 +969,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       settleOrder(orderId, method, paymentSplit) {
         const order = data.orders.find((o) => o.id === orderId);
         if (!order) return { ok: false, error: "Order not found." };
-        if (order.items.length === 0) return { ok: false, error: "Add at least one item before billing." };
+        const unbilledItems = getUnbilledItems(order);
+        if (unbilledItems.length === 0) return { ok: false, error: "All items in this order are already billed." };
 
-        const totals = calcTotals(order, data.settings.gstPercent);
+        const totals = calcItemsTotals(unbilledItems, order.discountPercent || 0, data.settings.gstPercent);
         let cleanSplit: Partial<Record<PaymentMethod, number>> | undefined;
         let primaryMethod: PaymentMethod = method;
 
@@ -903,14 +993,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           }
         }
 
+        const priorBillsCount = data.bills.filter((b) => b.orderId === order.id && !b.voided).length;
+        const billTableName =
+          priorBillsCount > 0 && order.tableName
+            ? `${order.tableName} · Split ${priorBillsCount + 1}`
+            : order.tableName;
+
         const bill: Bill = {
           id: uid("bill"),
           billNumber: data.nextBillNumber,
           orderId: order.id,
           channel: order.channel,
-          tableName: order.tableName,
+          tableName: billTableName,
           externalOrderId: order.externalOrderId,
-          items: order.items,
+          items: unbilledItems,
           subtotal: totals.subtotal,
           discountPercent: order.discountPercent,
           discountAmount: totals.discountAmount,
@@ -927,13 +1023,127 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           ...d,
           bills: [bill, ...d.bills],
           nextBillNumber: d.nextBillNumber + 1,
-          orders: d.orders.map((o) => (o.id === orderId ? { ...o, status: "PAID" } : o)),
+          orders: d.orders.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  status: "PAID",
+                  items: o.items.map((i) => ({ ...i, billedQty: i.qty })),
+                }
+              : o
+          ),
           tables: order.tableId
             ? d.tables.map((t) => (t.id === order.tableId ? { ...t, status: "AVAILABLE" } : t))
             : d.tables,
         }));
 
         return { ok: true, bill };
+      },
+
+      settlePartialOrder(orderId, selectedQtyByItemId, method, paymentSplit) {
+        const order = data.orders.find((o) => o.id === orderId);
+        if (!order || order.status === "PAID" || order.status === "CANCELLED") {
+          return { ok: false, error: "Order is not open for billing." };
+        }
+
+        const selectedItems: OrderItem[] = [];
+        const validatedQty: Record<string, number> = {};
+
+        for (const item of order.items) {
+          const requested = Math.max(0, Math.floor(Number(selectedQtyByItemId[item.id]) || 0));
+          if (requested <= 0) continue;
+          const remaining = Math.max(0, item.qty - (item.billedQty ?? 0));
+          if (requested > remaining) {
+            return {
+              ok: false,
+              error: `Only ${remaining} unbilled unit(s) left for ${item.name}.`,
+            };
+          }
+          validatedQty[item.id] = requested;
+          selectedItems.push({ ...item, qty: requested });
+        }
+
+        if (selectedItems.length === 0) {
+          return { ok: false, error: "Select at least one item to generate a split bill." };
+        }
+
+        const totals = calcItemsTotals(selectedItems, order.discountPercent || 0, data.settings.gstPercent);
+        let cleanSplit: Partial<Record<PaymentMethod, number>> | undefined;
+        let primaryMethod: PaymentMethod = method;
+
+        if (paymentSplit) {
+          const entries = (Object.entries(paymentSplit) as [PaymentMethod, number][])
+            .map(([k, v]) => [k, Math.max(0, Math.round(Number(v) || 0))] as [PaymentMethod, number])
+            .filter(([, v]) => v > 0);
+          const sum = entries.reduce((s, [, v]) => s + v, 0);
+          if (sum !== totals.total) {
+            return { ok: false, error: `Split amounts (₹${sum}) must equal Total (₹${totals.total}).` };
+          }
+          if (entries.length > 1) {
+            cleanSplit = Object.fromEntries(entries);
+            entries.sort((a, b) => b[1] - a[1]);
+            primaryMethod = entries[0][0];
+          } else if (entries.length === 1) {
+            primaryMethod = entries[0][0];
+          }
+        }
+
+        const nextItems = order.items.map((i) => ({
+          ...i,
+          billedQty: (i.billedQty ?? 0) + (validatedQty[i.id] ?? 0),
+        }));
+        const allItemsBilled = nextItems.every((i) => (i.billedQty ?? 0) >= i.qty);
+
+        const priorBillsCount = data.bills.filter((b) => b.orderId === order.id && !b.voided).length;
+        const isSplitBill = !allItemsBilled || priorBillsCount > 0;
+        const billTableName =
+          isSplitBill && order.tableName
+            ? `${order.tableName} · Split ${priorBillsCount + 1}`
+            : order.tableName;
+
+        const bill: Bill = {
+          id: uid("bill"),
+          billNumber: data.nextBillNumber,
+          orderId: order.id,
+          channel: order.channel,
+          tableName: billTableName,
+          externalOrderId: order.externalOrderId,
+          items: selectedItems,
+          subtotal: totals.subtotal,
+          discountPercent: order.discountPercent,
+          discountAmount: totals.discountAmount,
+          cgst: totals.cgst,
+          sgst: totals.sgst,
+          total: totals.total,
+          paymentMethod: primaryMethod,
+          paymentSplit: cleanSplit,
+          paidAt: new Date().toISOString(),
+          staffName: currentStaff?.name ?? "Cashier",
+        };
+
+        setData((d) => ({
+          ...d,
+          bills: [bill, ...d.bills],
+          nextBillNumber: d.nextBillNumber + 1,
+          orders: d.orders.map((o) =>
+            o.id === orderId
+              ? {
+                  ...o,
+                  items: nextItems,
+                  status: allItemsBilled ? "PAID" : "OPEN",
+                }
+              : o
+          ),
+          tables: order.tableId
+            ? d.tables.map((t) =>
+                t.id === order.tableId
+                  ? { ...t, status: allItemsBilled ? "AVAILABLE" : "OCCUPIED" }
+                  : t
+              )
+            : d.tables,
+        }));
+
+        return { ok: true, bill, orderClosed: allItemsBilled };
       },
 
       cancelEmptyOrder(orderId) {
@@ -959,6 +1169,155 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             nextKotNumber: Math.max(d.nextKotNumber, kot.kotNumber + 1),
           };
         });
+      },
+
+      auditLogs: data.auditLogs ?? [],
+
+      cancelKotItem(orderId, itemId, reason, managerPin, cancelQty = 1) {
+        const cleanReason = reason.trim();
+        if (!cleanReason) return { ok: false, error: "Please enter a reason for cancellation." };
+
+        const approver = data.staff.find(
+          (s) => s.active && (s.role === "ADMIN" || s.role === "MANAGER") && s.pin === managerPin.trim()
+        );
+        if (!approver) {
+          return { ok: false, error: "Invalid Manager / Owner PIN." };
+        }
+
+        const order = data.orders.find((o) => o.id === orderId);
+        if (!order || order.status === "PAID" || order.status === "CANCELLED") {
+          return { ok: false, error: "Order cannot be modified." };
+        }
+        const targetItem = order.items.find((i) => i.id === itemId);
+        if (!targetItem || targetItem.kotSentQty <= 0) {
+          return { ok: false, error: "Item has not been sent to kitchen yet." };
+        }
+        const cancellableSentQty = Math.max(0, targetItem.kotSentQty - (targetItem.billedQty ?? 0));
+        if (cancellableSentQty <= 0) {
+          return { ok: false, error: "Already billed items cannot be cancelled. Void the bill in Reports instead." };
+        }
+
+        const actualCancelQty = Math.min(Math.max(1, Math.round(cancelQty || 1)), cancellableSentQty);
+        const now = new Date().toISOString();
+        const refLabel =
+          order.channel === "DINE_IN"
+            ? `Order #${order.orderNumber} · Table ${order.tableName ?? ""}`.trim()
+            : `Order #${order.orderNumber} · ${order.channel}`;
+
+        const auditEntry: AuditLog = {
+          id: uid("aud"),
+          action: "CANCEL_KOT_ITEM",
+          refLabel,
+          details: `Cancelled ${actualCancelQty}x ${targetItem.name} (₹${targetItem.price * actualCancelQty})`,
+          amount: targetItem.price * actualCancelQty,
+          reason: cleanReason,
+          requestedBy: currentStaff?.name ?? "Staff",
+          approvedBy: `${approver.name} (${approver.role})`,
+          createdAt: now,
+        };
+
+        setData((d) => {
+          // Mark cancelled units across active KOTs for this order (newest first) so Kitchen stops cooking immediately
+          let remainingToCancel = actualCancelQty;
+          const nextKots = d.kots.map((k) => {
+            if (remainingToCancel <= 0 || k.orderId !== orderId || k.status === "SERVED") return k;
+            let changedInTicket = false;
+            const nextKotItems = k.items.map((ki) => {
+              const alreadyCancelled = ki.cancelledQty ?? 0;
+              const availableToCancel = ki.qty - alreadyCancelled;
+              if (remainingToCancel > 0 && ki.name === targetItem.name && availableToCancel > 0) {
+                const take = Math.min(remainingToCancel, availableToCancel);
+                remainingToCancel -= take;
+                changedInTicket = true;
+                return {
+                  ...ki,
+                  cancelledQty: alreadyCancelled + take,
+                  cancelReason: cleanReason,
+                };
+              }
+              return ki;
+            });
+            if (changedInTicket) {
+              return { ...k, items: nextKotItems, updatedAt: now };
+            }
+            return k;
+          });
+
+          return {
+            ...d,
+            orders: d.orders.map((o) => {
+              if (o.id !== orderId) return o;
+              const nextItems = o.items
+                .map((i) =>
+                  i.id === itemId
+                    ? {
+                        ...i,
+                        qty: Math.max(0, i.qty - actualCancelQty),
+                        kotSentQty: Math.max(0, i.kotSentQty - actualCancelQty),
+                      }
+                    : i
+                )
+                .filter((i) => i.qty > 0);
+              return { ...o, items: nextItems };
+            }),
+            kots: nextKots,
+            auditLogs: [auditEntry, ...(d.auditLogs ?? [])].slice(0, 300),
+          };
+        });
+
+        return { ok: true, approvedBy: approver.name, cancelledQty: actualCancelQty };
+      },
+
+      voidBill(billId, reason, managerPin) {
+        const cleanReason = reason.trim();
+        if (!cleanReason) return { ok: false, error: "Please enter a reason for voiding this bill." };
+
+        const approver = data.staff.find(
+          (s) => s.active && (s.role === "ADMIN" || s.role === "MANAGER") && s.pin === managerPin.trim()
+        );
+        if (!approver) {
+          return { ok: false, error: "Invalid Manager / Owner PIN." };
+        }
+
+        const bill = data.bills.find((b) => b.id === billId);
+        if (!bill) return { ok: false, error: "Bill not found." };
+        if (bill.voided) return { ok: false, error: "This bill is already voided." };
+
+        const now = new Date().toISOString();
+        const sourceLabel =
+          bill.channel === "DINE_IN"
+            ? `Table ${bill.tableName ?? ""}`.trim()
+            : `${bill.channel}${bill.externalOrderId ? ` #${bill.externalOrderId}` : ""}`;
+
+        const auditEntry: AuditLog = {
+          id: uid("aud"),
+          action: "VOID_BILL",
+          refLabel: `Bill #${bill.billNumber} · ${sourceLabel}`,
+          details: `Voided settled bill (${bill.items.reduce((s, i) => s + i.qty, 0)} items · ${bill.paymentMethod})`,
+          amount: bill.total,
+          reason: cleanReason,
+          requestedBy: currentStaff?.name ?? "Staff",
+          approvedBy: `${approver.name} (${approver.role})`,
+          createdAt: now,
+        };
+
+        setData((d) => ({
+          ...d,
+          bills: d.bills.map((b) =>
+            b.id === billId
+              ? {
+                  ...b,
+                  voided: true,
+                  voidReason: cleanReason,
+                  voidedBy: `${approver.name} (${approver.role})`,
+                  voidedAt: now,
+                }
+              : b
+          ),
+          auditLogs: [auditEntry, ...(d.auditLogs ?? [])].slice(0, 300),
+        }));
+
+        return { ok: true, approvedBy: approver.name };
       },
 
       addStaff(member) {

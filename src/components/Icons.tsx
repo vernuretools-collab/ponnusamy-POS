@@ -345,6 +345,34 @@ export function MessageCircleIcon({ size, ...props }: IconProps) {
   );
 }
 
+export function QrCodeIcon({ size, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <rect x="3" y="3" width="6" height="6" rx="1" />
+      <rect x="15" y="3" width="6" height="6" rx="1" />
+      <rect x="3" y="15" width="6" height="6" rx="1" />
+      <path d="M15 15h2v2h-2z" />
+      <path d="M19 15h2v2h-2z" />
+      <path d="M15 19h2v2h-2z" />
+      <path d="M19 19h2v2h-2z" />
+      <path d="M12 7v2" />
+      <path d="M12 12v2" />
+      <path d="M7 12h2" />
+    </svg>
+  );
+}
+
+export function MaximizeIcon({ size, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <polyline points="15 3 21 3 21 9" />
+      <polyline points="9 21 3 21 3 15" />
+      <line x1="21" y1="3" x2="14" y2="10" />
+      <line x1="3" y1="21" x2="10" y2="14" />
+    </svg>
+  );
+}
+
 /** Standard Indian FSSAI-style Veg / Non-Veg indicator icon */
 export function VegBadge({ isVeg }: { isVeg: boolean }) {
   const color = isVeg ? "#15803D" : "#B91C1C";

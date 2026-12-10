@@ -60,6 +60,7 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
 
   const today = new Date();
   const todayBills = bills.filter((b) => {
+    if (b.voided) return false;
     const d = new Date(b.paidAt);
     return (
       d.getFullYear() === today.getFullYear() &&

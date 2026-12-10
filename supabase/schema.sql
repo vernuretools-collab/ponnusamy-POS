@@ -13,8 +13,16 @@ create table if not exists public.restaurant_settings (
   fssai text not null default '',
   gst_percent numeric not null default 5,
   service_charge_percent numeric not null default 0,
+  upi_id text not null default '',
+  upi_payee_name text not null default '',
+  upi_lock_amount boolean not null default false,
   updated_at timestamptz not null default now()
 );
+
+-- Safe idempotent migration for existing databases:
+alter table public.restaurant_settings add column if not exists upi_id text not null default '';
+alter table public.restaurant_settings add column if not exists upi_payee_name text not null default '';
+alter table public.restaurant_settings add column if not exists upi_lock_amount boolean not null default false;
 
 -- 2. Staff Accounts (PIN login & roles)
 create table if not exists public.staff (
@@ -144,7 +152,30 @@ create table if not exists public.bills (
   total numeric not null default 0,
   payment_method text not null check (payment_method in ('CASH', 'UPI', 'CARD')),
   paid_at timestamptz not null default now(),
-  staff_name text not null default 'Cashier'
+  staff_name text not null default 'Cashier',
+  voided boolean not null default false,
+  void_reason text,
+  voided_by text,
+  voided_at timestamptz
+);
+
+-- Safe idempotent migration for voided bills:
+alter table public.bills add column if not exists voided boolean not null default false;
+alter table public.bills add column if not exists void_reason text;
+alter table public.bills add column if not exists voided_by text;
+alter table public.bills add column if not exists voided_at timestamptz;
+
+-- 13. Anti-Theft Audit Logs (Void Bills & Cancelled KOT Items)
+create table if not exists public.audit_logs (
+  id text primary key,
+  action text not null check (action in ('CANCEL_KOT_ITEM', 'VOID_BILL')),
+  ref_label text not null,
+  details text not null,
+  amount numeric not null default 0,
+  reason text not null default '',
+  requested_by text not null default 'Staff',
+  approved_by text not null default 'Manager',
+  created_at timestamptz not null default now()
 );
 
 -- Helpful indexes for fast restaurant lookups & reports
@@ -154,6 +185,7 @@ create index if not exists idx_kot_status on public.kot_tickets(status);
 create index if not exists idx_kot_created_at on public.kot_tickets(created_at desc);
 create index if not exists idx_bills_paid_at on public.bills(paid_at desc);
 create index if not exists idx_stock_logs_created_at on public.stock_logs(created_at desc);
+create index if not exists idx_audit_logs_created_at on public.audit_logs(created_at desc);
 
 -- ============================================================================
 -- Row Level Security (RLS) & API Access Policies
@@ -174,7 +206,8 @@ declare
     'stock_logs',
     'orders',
     'kot_tickets',
-    'bills'
+    'bills',
+    'audit_logs'
   ];
 begin
   foreach tbl in array tables loop
@@ -206,7 +239,8 @@ declare
     'stock_logs',
     'orders',
     'kot_tickets',
-    'bills'
+    'bills',
+    'audit_logs'
   ];
 begin
   foreach tbl in array live_tables loop
