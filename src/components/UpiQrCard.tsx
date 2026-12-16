@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { buildUpiPaymentUri, generateUpiQrSvg, isValidUpiId } from "@/lib/upi";
+import { useEscapeKey } from "@/lib/useEscapeKey";
 import { CloseIcon, MaximizeIcon, QrCodeIcon } from "./Icons";
 
 interface UpiQrCardProps {
@@ -28,6 +29,7 @@ export function UpiQrCard({
 }: UpiQrCardProps) {
   const [svg, setSvg] = useState<string>("");
   const [expanded, setExpanded] = useState(false);
+  useEscapeKey(expanded, () => setExpanded(false));
 
   const valid = isValidUpiId(upiId) && amount > 0;
 
@@ -39,8 +41,13 @@ export function UpiQrCard({
   useEffect(() => {
     let cancelled = false;
     if (!uri) {
-      setSvg("");
-      return;
+      const id = setTimeout(() => {
+        if (!cancelled) setSvg("");
+      }, 0);
+      return () => {
+        cancelled = true;
+        clearTimeout(id);
+      };
     }
     generateUpiQrSvg(uri, 220)
       .then((markup) => {
@@ -110,11 +117,14 @@ export function UpiQrCard({
       {/* Fullscreen Counter View Modal for Customer Scanning */}
       {expanded && (
         <div
-          className="fixed inset-0 z-[60] bg-zinc-950/75 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-zinc-950/75 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label="UPI Payment QR"
           onClick={() => setExpanded(false)}
         >
           <div
-            className="w-full max-w-xs bg-white rounded-3xl p-6 shadow-2xl text-center space-y-3"
+            className="w-full max-w-xs bg-white rounded-3xl p-6 shadow-2xl text-center space-y-3 pos-modal-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">

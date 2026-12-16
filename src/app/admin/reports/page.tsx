@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { BarChartIcon, DownloadIcon, ReceiptIcon, ShieldUserIcon } from "@/components/Icons";
+import { BarChartIcon, DownloadIcon, PrinterIcon, ReceiptIcon, ShieldUserIcon } from "@/components/Icons";
 import { ManagerAuthModal } from "@/components/ManagerAuthModal";
 import { ZReportModal } from "@/components/ZReportModal";
+import { formatModifierSummary } from "@/lib/modifiers";
+import { escapeHtml, printThermalHtml } from "@/lib/print";
 import { useStore } from "@/lib/store";
 import type { AuditAction, Bill, OrderChannel, PaymentMethod } from "@/lib/types";
 
@@ -31,7 +33,7 @@ const PAY_BAR: Record<PaymentMethod, string> = {
 };
 
 export default function ReportsPage() {
-  const { bills, auditLogs, voidBill, settings, currentStaff } = useStore();
+  const { bills, orders, expenses, auditLogs, voidBill, settings, currentStaff } = useStore();
   const [range, setRange] = useState<Range>("TODAY");
   const [nowMs, setNowMs] = useState<number | null>(null);
   const [showZReport, setShowZReport] = useState(false);
@@ -39,7 +41,8 @@ export default function ReportsPage() {
   const [auditFilter, setAuditFilter] = useState<"ALL" | AuditAction>("ALL");
 
   useEffect(() => {
-    setNowMs(Date.now());
+    const id = setTimeout(() => setNowMs(Date.now()), 0);
+    return () => clearTimeout(id);
   }, []);
 
   const inRange = (iso: string) => {
@@ -139,7 +142,12 @@ export default function ReportsPage() {
       CHANNEL_LABEL[b.channel],
       b.tableName ? `Table ${b.tableName}` : b.externalOrderId ? `#${b.externalOrderId}` : "-",
       b.staffName,
-      b.paymentMethod,
+      b.paymentSplit
+        ? Object.entries(b.paymentSplit)
+            .filter(([, amt]) => (amt ?? 0) > 0)
+            .map(([m, amt]) => `${m} Rs.${amt}`)
+            .join(" + ")
+        : b.paymentMethod,
       b.subtotal,
       b.discountAmount,
       b.cgst.toFixed(2),
@@ -160,12 +168,74 @@ export default function ReportsPage() {
     URL.revokeObjectURL(url);
   }
 
+  function reprintBill(bill: Bill) {
+    const sourceTitle =
+      bill.channel === "DINE_IN"
+        ? `Table ${bill.tableName ?? ""}`.trim()
+        : `${CHANNEL_LABEL[bill.channel]}${bill.externalOrderId ? ` #${bill.externalOrderId}` : ""}`;
+    const dateStr = new Date(bill.paidAt).toLocaleString("en-IN");
+    const itemsHtml = bill.items
+      .map((item) => {
+        const modText = formatModifierSummary(item.modifiers);
+        const modHtml = modText ? `<div class="note" style="font-size:10px;">${escapeHtml(modText)}</div>` : "";
+        return `<div class="row"><span>${escapeHtml(item.name)} x${item.qty}</span><span>${item.price * item.qty}</span></div>${modHtml}`;
+      })
+      .join("");
+    const discountHtml =
+      bill.discountAmount > 0
+        ? `<div class="row"><span>Discount (${bill.discountPercent}%)</span><span>-Rs.${bill.discountAmount}</span></div>`
+        : "";
+    const fssaiHtml = settings.fssai ? `<div class="center sub">FSSAI: ${escapeHtml(settings.fssai)}</div>` : "";
+    const paidLabel = bill.paymentSplit
+      ? Object.entries(bill.paymentSplit)
+          .filter(([, amt]) => (amt ?? 0) > 0)
+          .map(([m, amt]) => `${m} Rs.${amt}`)
+          .join(" + ")
+      : bill.paymentMethod;
+    const voidBannerHtml = bill.voided
+      ? `<div class="center bold" style="border:1px solid #000; padding:2px 4px; margin:4px 0;">*** VOIDED BILL ***</div>`
+      : `<div class="center sub" style="margin-bottom:2px;">DUPLICATE COPY</div>`;
+
+    printThermalHtml(
+      `
+      <div class="center title">${escapeHtml(settings.name)}</div>
+      <div class="center sub">${escapeHtml(settings.address)}</div>
+      <div class="center sub">Ph: ${escapeHtml(settings.phone)}</div>
+      <div class="center sub">GSTIN: ${escapeHtml(settings.gstin)}</div>
+      ${fssaiHtml}
+      ${voidBannerHtml}
+      <div class="divider"></div>
+      <div class="sub">Bill: #${bill.billNumber} | ${escapeHtml(sourceTitle)}</div>
+      <div class="sub">Date: ${escapeHtml(dateStr)}</div>
+      <div class="sub">Cashier: ${escapeHtml(bill.staffName)}</div>
+      <div class="divider"></div>
+      ${itemsHtml}
+      <div class="divider"></div>
+      <div class="row"><span>Subtotal</span><span>Rs.${bill.subtotal}</span></div>
+      ${discountHtml}
+      <div class="row"><span>CGST (${settings.gstPercent / 2}%)</span><span>Rs.${bill.cgst.toFixed(2)}</span></div>
+      <div class="row"><span>SGST (${settings.gstPercent / 2}%)</span><span>Rs.${bill.sgst.toFixed(2)}</span></div>
+      <div class="row total"><span>TOTAL</span><span>Rs.${bill.total}</span></div>
+      <div class="sub" style="margin-top:4px;">Paid via: ${escapeHtml(paidLabel)}</div>
+      ${bill.voided && bill.voidReason ? `<div class="sub">Void Reason: ${escapeHtml(bill.voidReason)}</div>` : ""}
+      <div class="footer">Thank you! Visit again.</div>
+      `,
+      `Bill #${bill.billNumber} - ${settings.name}`
+    );
+  }
+
   function exportAuditCsv() {
     if (filteredAuditLogs.length === 0) return;
     const header = ["Date & Time", "Action", "Reference", "Details", "Amount (INR)", "Reason", "Requested By", "Approved By"];
     const rows = filteredAuditLogs.map((l) => [
       new Date(l.createdAt).toLocaleString("en-IN"),
-      l.action === "VOID_BILL" ? "VOID BILL" : "CANCEL KOT ITEM",
+      l.action === "VOID_BILL"
+        ? "VOID BILL"
+        : l.action === "VOID_EXPENSE"
+          ? "VOID EXPENSE"
+          : l.action === "APPLY_DISCOUNT"
+            ? "DISCOUNT"
+            : "CANCEL KOT ITEM",
       l.refLabel,
       l.details,
       l.amount,
@@ -237,6 +307,8 @@ export default function ReportsPage() {
       <ZReportModal
         open={showZReport}
         bills={bills}
+        orders={orders}
+        expenses={expenses}
         settings={settings}
         staffName={currentStaff?.name ?? "Cashier"}
         onClose={() => setShowZReport(false)}
@@ -383,9 +455,24 @@ export default function ReportsPage() {
                             : `${CHANNEL_LABEL[b.channel]}${b.externalOrderId ? ` #${b.externalOrderId}` : ""}`}
                         </td>
                         <td className="py-2.5 pr-3">
-                          <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 font-bold">
-                            {b.paymentMethod}
-                          </span>
+                          {b.paymentSplit ? (
+                            <span className="inline-flex flex-wrap gap-1">
+                              {Object.entries(b.paymentSplit)
+                                .filter(([, amt]) => (amt ?? 0) > 0)
+                                .map(([m, amt]) => (
+                                  <span
+                                    key={m}
+                                    className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 font-bold text-[10px] tabular-nums"
+                                  >
+                                    {m} ₹{amt}
+                                  </span>
+                                ))}
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 font-bold">
+                              {b.paymentMethod}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 pr-3 text-zinc-500 dark:text-zinc-400">
                           {new Date(b.paidAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
@@ -394,17 +481,28 @@ export default function ReportsPage() {
                           ₹{b.total}
                         </td>
                         <td className="py-2.5 text-right">
-                          {b.voided ? (
-                            <span className="text-[11px] font-semibold text-zinc-400">Logged</span>
-                          ) : (
+                          <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setVoidTargetBill(b)}
-                              className="px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300 font-bold text-[11px] transition-colors"
+                              onClick={() => reprintBill(b)}
+                              className="p-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
+                              title={`Reprint Bill #${b.billNumber}`}
+                              aria-label={`Reprint Bill #${b.billNumber}`}
                             >
-                              Void
+                              <PrinterIcon size={13} />
                             </button>
-                          )}
+                            {b.voided ? (
+                              <span className="text-[11px] font-semibold text-zinc-400">Logged</span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setVoidTargetBill(b)}
+                                className="px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300 font-bold text-[11px] transition-colors"
+                              >
+                                Void
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -445,6 +543,8 @@ export default function ReportsPage() {
                   ["ALL", "All"],
                   ["CANCEL_KOT_ITEM", "KOT Cancels"],
                   ["VOID_BILL", "Voided Bills"],
+                  ["VOID_EXPENSE", "Voided Expenses"],
+                  ["APPLY_DISCOUNT", "Discounts"],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -466,7 +566,7 @@ export default function ReportsPage() {
               type="button"
               disabled={filteredAuditLogs.length === 0}
               onClick={exportAuditCsv}
-              className="px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-40 text-white text-xs font-bold flex items-center gap-1.5 transition-colors"
+              className="px-3 py-1.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white disabled:opacity-40 text-white dark:text-zinc-900 text-xs font-bold flex items-center gap-1.5 transition-colors"
             >
               <DownloadIcon size={14} />
               <span>Export Audit CSV</span>
@@ -506,12 +606,20 @@ export default function ReportsPage() {
                     <td className="py-2.5 pr-3 whitespace-nowrap">
                       <span
                         className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                          log.action === "VOID_BILL"
+                          log.action === "VOID_BILL" || log.action === "VOID_EXPENSE"
                             ? "bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300"
-                            : "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                            : log.action === "APPLY_DISCOUNT"
+                              ? "bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300"
+                              : "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300"
                         }`}
                       >
-                        {log.action === "VOID_BILL" ? "VOID BILL" : "KOT CANCEL"}
+                        {log.action === "VOID_BILL"
+                          ? "VOID BILL"
+                          : log.action === "VOID_EXPENSE"
+                            ? "VOID EXPENSE"
+                            : log.action === "APPLY_DISCOUNT"
+                              ? "DISCOUNT"
+                              : "KOT CANCEL"}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 font-bold text-zinc-900 dark:text-zinc-50 whitespace-nowrap">

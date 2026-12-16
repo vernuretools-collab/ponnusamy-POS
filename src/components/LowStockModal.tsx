@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { AlertTriangleIcon, BoxesIcon, CloseIcon, PlusIcon } from "@/components/Icons";
 import type { InventoryItem } from "@/lib/types";
+import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 
 interface LowStockModalProps {
   open: boolean;
@@ -19,6 +20,7 @@ export function LowStockModal({
   onQuickRestock,
   showInventoryLink = true,
 }: LowStockModalProps) {
+  useEscapeKey(open && items.length > 0, onClose);
   if (!open || items.length === 0) return null;
 
   const outCount = items.filter((i) => i.currentStock <= 0).length;
@@ -26,12 +28,16 @@ export function LowStockModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in"
+      className={OVERLAY_CLASS}
       role="dialog"
       aria-modal="true"
       aria-labelledby="low-stock-modal-title"
+      onClick={onClose}
     >
-      <div className="w-full max-w-lg bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in">
+      <div
+        className="w-full max-w-lg bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Clean Solid Header (No Gradient) */}
         <div className="relative px-6 py-5 bg-red-700 text-white">
           <div className="flex items-start justify-between gap-3">

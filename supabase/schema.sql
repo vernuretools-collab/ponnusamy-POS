@@ -16,6 +16,8 @@ create table if not exists public.restaurant_settings (
   upi_id text not null default '',
   upi_payee_name text not null default '',
   upi_lock_amount boolean not null default false,
+  multi_station_kot_enabled boolean not null default false,
+  kitchen_stations jsonb not null default '[]'::jsonb,
   updated_at timestamptz not null default now()
 );
 
@@ -23,6 +25,8 @@ create table if not exists public.restaurant_settings (
 alter table public.restaurant_settings add column if not exists upi_id text not null default '';
 alter table public.restaurant_settings add column if not exists upi_payee_name text not null default '';
 alter table public.restaurant_settings add column if not exists upi_lock_amount boolean not null default false;
+alter table public.restaurant_settings add column if not exists multi_station_kot_enabled boolean not null default false;
+alter table public.restaurant_settings add column if not exists kitchen_stations jsonb not null default '[]'::jsonb;
 
 -- 2. Staff Accounts (PIN login & roles)
 create table if not exists public.staff (
@@ -58,8 +62,11 @@ create table if not exists public.dining_tables (
 create table if not exists public.categories (
   id text primary key,
   name text not null,
-  sort integer not null default 0
+  sort integer not null default 0,
+  kitchen_station_id text
 );
+
+alter table public.categories add column if not exists kitchen_station_id text;
 
 -- 6. Menu Items
 create table if not exists public.menu_items (
@@ -70,8 +77,14 @@ create table if not exists public.menu_items (
   is_veg boolean not null default true,
   available boolean not null default true,
   image_url text,
+  modifier_groups jsonb not null default '[]'::jsonb,
+  kitchen_station_id text,
   created_at timestamptz not null default now()
 );
+
+-- Safe idempotent migration for existing databases:
+alter table public.menu_items add column if not exists modifier_groups jsonb not null default '[]'::jsonb;
+alter table public.menu_items add column if not exists kitchen_station_id text;
 
 -- 7. Inventory Items
 create table if not exists public.inventory_items (
@@ -129,11 +142,16 @@ create table if not exists public.kot_tickets (
   channel text not null check (channel in ('DINE_IN', 'TAKEAWAY', 'SWIGGY', 'ZOMATO')),
   table_name text,
   external_order_id text,
+  station_id text,
+  station_name text,
   items jsonb not null default '[]'::jsonb,
   status text not null default 'NEW' check (status in ('NEW', 'PREPARING', 'READY', 'SERVED')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.kot_tickets add column if not exists station_id text;
+alter table public.kot_tickets add column if not exists station_name text;
 
 -- 12. Settled Bills (for 80mm thermal receipts & Sales Reports)
 create table if not exists public.bills (
@@ -151,6 +169,7 @@ create table if not exists public.bills (
   sgst numeric not null default 0,
   total numeric not null default 0,
   payment_method text not null check (payment_method in ('CASH', 'UPI', 'CARD')),
+  payment_split jsonb,
   paid_at timestamptz not null default now(),
   staff_name text not null default 'Cashier',
   voided boolean not null default false,
@@ -159,16 +178,17 @@ create table if not exists public.bills (
   voided_at timestamptz
 );
 
--- Safe idempotent migration for voided bills:
+-- Safe idempotent migration for split payments & voided bills:
+alter table public.bills add column if not exists payment_split jsonb;
 alter table public.bills add column if not exists voided boolean not null default false;
 alter table public.bills add column if not exists void_reason text;
 alter table public.bills add column if not exists voided_by text;
 alter table public.bills add column if not exists voided_at timestamptz;
 
--- 13. Anti-Theft Audit Logs (Void Bills & Cancelled KOT Items)
+-- 13. Anti-Theft Audit Logs (Void Bills, Cancelled KOT Items, Voided Expenses & Discounts)
 create table if not exists public.audit_logs (
   id text primary key,
-  action text not null check (action in ('CANCEL_KOT_ITEM', 'VOID_BILL')),
+  action text not null check (action in ('CANCEL_KOT_ITEM', 'VOID_BILL', 'VOID_EXPENSE', 'APPLY_DISCOUNT')),
   ref_label text not null,
   details text not null,
   amount numeric not null default 0,
@@ -178,14 +198,41 @@ create table if not exists public.audit_logs (
   created_at timestamptz not null default now()
 );
 
+-- Safe idempotent migration for existing databases that predated VOID_EXPENSE / APPLY_DISCOUNT:
+alter table public.audit_logs drop constraint if exists audit_logs_action_check;
+alter table public.audit_logs
+  add constraint audit_logs_action_check
+  check (action in ('CANCEL_KOT_ITEM', 'VOID_BILL', 'VOID_EXPENSE', 'APPLY_DISCOUNT'));
+
+-- 14. Daily Expenses & Petty Cash Ledger (Cash Drawer, UPI, Bank payouts)
+create table if not exists public.expenses (
+  id text primary key,
+  title text not null,
+  category text not null check (category in ('INGREDIENTS', 'UTILITIES', 'STAFF_ADVANCE', 'PACKAGING', 'MAINTENANCE', 'OTHER')),
+  amount numeric not null default 0,
+  payment_source text not null default 'CASH' check (payment_source in ('CASH', 'UPI', 'BANK')),
+  paid_to text,
+  note text,
+  created_at timestamptz not null default now(),
+  recorded_by text not null default 'Cashier',
+  voided boolean not null default false,
+  void_reason text,
+  voided_by text,
+  voided_at timestamptz
+);
+
 -- Helpful indexes for fast restaurant lookups & reports
 create index if not exists idx_orders_status on public.orders(status);
 create index if not exists idx_orders_created_at on public.orders(created_at desc);
+create unique index if not exists idx_orders_external_order_id_unique
+  on public.orders(external_order_id)
+  where external_order_id is not null;
 create index if not exists idx_kot_status on public.kot_tickets(status);
 create index if not exists idx_kot_created_at on public.kot_tickets(created_at desc);
 create index if not exists idx_bills_paid_at on public.bills(paid_at desc);
 create index if not exists idx_stock_logs_created_at on public.stock_logs(created_at desc);
 create index if not exists idx_audit_logs_created_at on public.audit_logs(created_at desc);
+create index if not exists idx_expenses_created_at on public.expenses(created_at desc);
 
 -- ============================================================================
 -- Row Level Security (RLS) & API Access Policies
@@ -207,7 +254,8 @@ declare
     'orders',
     'kot_tickets',
     'bills',
-    'audit_logs'
+    'audit_logs',
+    'expenses'
   ];
 begin
   foreach tbl in array tables loop
@@ -240,7 +288,8 @@ declare
     'orders',
     'kot_tickets',
     'bills',
-    'audit_logs'
+    'audit_logs',
+    'expenses'
   ];
 begin
   foreach tbl in array live_tables loop

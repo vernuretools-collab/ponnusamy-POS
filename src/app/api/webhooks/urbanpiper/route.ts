@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
-import type { KotTicket, Order, OrderChannel, OrderItem, StockLog } from "@/lib/types";
+import { getKitchenStations, resolveMenuItemStation } from "@/lib/stations";
+import type { Category, KitchenStation, KotTicket, MenuItem, Order, OrderChannel, OrderItem, StockLog } from "@/lib/types";
 
 interface UrbanPiperItem {
   id?: string | number;
@@ -53,8 +54,16 @@ function parsePayload(body: UrbanPiperPayload) {
     ext?.id ?? details?.id ?? body.externalOrderId ?? `${channel.slice(0, 3)}-${Math.floor(100000 + Math.random() * 900000)}`
   ).trim();
   const rawItems = body.order?.items ?? body.items ?? [];
+  const orderInstructions = details?.instructions?.trim() || undefined;
 
-  return { channel, externalOrderId, rawItems };
+  return { channel, externalOrderId, rawItems, orderInstructions };
+}
+
+function combineItemNote(itemNote?: string, orderInstructions?: string, isFirst = false): string | undefined {
+  const parts: string[] = [];
+  if (itemNote?.trim()) parts.push(itemNote.trim());
+  if (isFirst && orderInstructions?.trim()) parts.push(`Order: ${orderInstructions.trim()}`);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
 export async function GET() {
@@ -84,7 +93,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = (await req.json()) as UrbanPiperPayload;
-    const { channel, externalOrderId, rawItems } = parsePayload(body);
+    const { channel, externalOrderId, rawItems, orderInstructions } = parsePayload(body);
 
     if (!Array.isArray(rawItems) || rawItems.length === 0) {
       return NextResponse.json({ ok: false, error: "Webhook payload must contain at least one item." }, { status: 400 });
@@ -97,16 +106,16 @@ export async function POST(req: NextRequest) {
     // If Supabase isn't configured, build normalized objects for local-only simulator fallback
     if (!supabaseUrl || !supabaseKey) {
       const orderId = uid("ord");
-      const items: OrderItem[] = rawItems.map((it) => {
-        const qty = Math.max(1, Number(it.quantity ?? it.qty ?? 1));
+      const items: OrderItem[] = rawItems.map((it, idx) => {
+        const qty = Math.max(1, Number(it.quantity ?? it.qty ?? 1) || 1);
         return {
           id: uid("oi"),
           menuItemId: String(it.merchant_id ?? it.id ?? uid("ext")),
           name: String(it.title ?? it.name ?? "Online Item"),
-          price: Math.max(0, Number(it.price ?? 0)),
+          price: Math.max(0, Number(it.price ?? 0) || 0),
           qty,
           isVeg: it.isVeg !== undefined ? Boolean(it.isVeg) : String(it.food_type ?? "1") === "1",
-          note: it.instructions?.trim() || it.note?.trim() || undefined,
+          note: combineItemNote(it.instructions ?? it.note, orderInstructions, idx === 0),
           kotSentQty: qty,
         };
       });
@@ -159,24 +168,27 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Load menu, recipes, inventory, and latest order/KOT numbers in parallel
-    const [menuRes, recipesRes, invRes, maxOrderRes, maxKotRes] = await Promise.all([
-      supabase.from("menu_items").select("id, name, price, is_veg"),
-      supabase.from("dish_recipes").select("menu_item_id, inventory_item_id, qty_per_dish"),
-      supabase.from("inventory_items").select("id, name, unit, current_stock"),
-      supabase.from("orders").select("order_number").order("order_number", { ascending: false }).limit(1),
-      supabase.from("kot_tickets").select("kot_number").order("kot_number", { ascending: false }).limit(1),
-    ]);
+    // Load settings, categories, menu, recipes, inventory, and latest order/KOT numbers in parallel
+    const [settingsRes, categoriesRes, menuRes, recipesRes, invRes, maxOrderRes, maxKotRes] =
+      await Promise.all([
+        supabase.from("restaurant_settings").select("*").eq("id", "default").maybeSingle(),
+        supabase.from("categories").select("*"),
+        supabase.from("menu_items").select("*"),
+        supabase.from("dish_recipes").select("menu_item_id, inventory_item_id, qty_per_dish"),
+        supabase.from("inventory_items").select("id, name, unit, current_stock"),
+        supabase.from("orders").select("order_number").order("order_number", { ascending: false }).limit(1),
+        supabase.from("kot_tickets").select("kot_number").order("kot_number", { ascending: false }).limit(1),
+      ]);
 
-    const menuRows = menuRes.data ?? [];
+    const menuRows = (menuRes.data ?? []) as Array<Record<string, unknown>>;
     const menuById = new Map(menuRows.map((m) => [String(m.id), m]));
     const menuByName = new Map(menuRows.map((m) => [String(m.name).trim().toLowerCase(), m]));
 
     const nextOrderNumber = Math.max(101, Number(maxOrderRes.data?.[0]?.order_number ?? 100) + 1);
     const nextKotNumber = Math.max(1, Number(maxKotRes.data?.[0]?.kot_number ?? 0) + 1);
 
-    const items: OrderItem[] = rawItems.map((it) => {
-      const qty = Math.max(1, Number(it.quantity ?? it.qty ?? 1));
+    const items: OrderItem[] = rawItems.map((it, idx) => {
+      const qty = Math.max(1, Number(it.quantity ?? it.qty ?? 1) || 1);
       const rawName = String(it.title ?? it.name ?? "Online Item").trim();
       const matched =
         (it.merchant_id ? menuById.get(String(it.merchant_id)) : undefined) ??
@@ -186,7 +198,7 @@ export async function POST(req: NextRequest) {
         id: uid("oi"),
         menuItemId: matched ? String(matched.id) : String(it.merchant_id ?? uid("ext")),
         name: matched ? String(matched.name) : rawName,
-        price: Number(it.price ?? matched?.price ?? 0),
+        price: Math.max(0, Number(it.price ?? matched?.price ?? 0) || 0),
         qty,
         isVeg:
           it.isVeg !== undefined
@@ -194,7 +206,7 @@ export async function POST(req: NextRequest) {
             : matched
             ? Boolean(matched.is_veg)
             : String(it.food_type ?? "1") === "1",
-        note: it.instructions?.trim() || it.note?.trim() || undefined,
+        note: combineItemNote(it.instructions ?? it.note, orderInstructions, idx === 0),
         kotSentQty: qty,
       };
     });
@@ -216,28 +228,121 @@ export async function POST(req: NextRequest) {
       staff_name: staffName,
     };
 
-    const kotId = uid("kot");
-    const kotRow = {
-      id: kotId,
-      kot_number: nextKotNumber,
-      order_id: orderId,
-      order_number: nextOrderNumber,
-      channel,
-      table_name: null,
-      external_order_id: externalOrderId,
-      items: items.map((i) => ({ name: i.name, qty: i.qty, isVeg: i.isVeg, note: i.note })),
-      status: "NEW",
-      created_at: now,
-      updated_at: now,
-    };
+    const settingsRow = settingsRes.data as Record<string, unknown> | null;
+    const multiStationEnabled = Boolean(settingsRow?.multi_station_kot_enabled);
+    const configuredStations = Array.isArray(settingsRow?.kitchen_stations)
+      ? (settingsRow.kitchen_stations as KitchenStation[])
+      : undefined;
+    const stations = getKitchenStations({
+      name: "",
+      address: "",
+      phone: "",
+      gstin: "",
+      fssai: "",
+      gstPercent: 5,
+      serviceChargePercent: 0,
+      multiStationKotEnabled: multiStationEnabled,
+      kitchenStations: configuredStations,
+    });
 
-    const [ordInsert, kotInsert] = await Promise.all([
-      supabase.from("orders").insert([orderRow]),
-      supabase.from("kot_tickets").insert([kotRow]),
-    ]);
+    const domainCategories: Category[] = ((categoriesRes.data ?? []) as Array<Record<string, unknown>>).map(
+      (c) => ({
+        id: String(c.id),
+        name: String(c.name),
+        sort: Number(c.sort ?? 0),
+        kitchenStationId: c.kitchen_station_id ? String(c.kitchen_station_id) : undefined,
+      })
+    );
+    const domainMenu: MenuItem[] = menuRows.map((m) => ({
+      id: String(m.id),
+      name: String(m.name),
+      categoryId: String(m.category_id ?? ""),
+      price: Number(m.price ?? 0),
+      isVeg: Boolean(m.is_veg),
+      available: Boolean(m.available ?? true),
+      kitchenStationId: m.kitchen_station_id ? String(m.kitchen_station_id) : undefined,
+    }));
 
+    const kotRows: Array<Record<string, unknown>> = [];
+    if (multiStationEnabled) {
+      const grouped = new Map<string, { station: KitchenStation; items: OrderItem[] }>();
+      for (const it of items) {
+        const st = resolveMenuItemStation(it.menuItemId, domainMenu, domainCategories, stations);
+        const bucket = grouped.get(st.id) ?? { station: st, items: [] };
+        bucket.items.push(it);
+        grouped.set(st.id, bucket);
+      }
+      const orderedGroups = Array.from(grouped.values()).sort(
+        (a, b) => a.station.sort - b.station.sort
+      );
+      orderedGroups.forEach(({ station, items: stItems }, idx) => {
+        kotRows.push({
+          id: uid("kot"),
+          kot_number: nextKotNumber + idx,
+          order_id: orderId,
+          order_number: nextOrderNumber,
+          channel,
+          table_name: null,
+          external_order_id: externalOrderId,
+          station_id: station.id,
+          station_name: station.name,
+          items: stItems.map((i) => ({ name: i.name, qty: i.qty, isVeg: i.isVeg, note: i.note })),
+          status: "NEW",
+          created_at: now,
+          updated_at: now,
+        });
+      });
+    } else {
+      kotRows.push({
+        id: uid("kot"),
+        kot_number: nextKotNumber,
+        order_id: orderId,
+        order_number: nextOrderNumber,
+        channel,
+        table_name: null,
+        external_order_id: externalOrderId,
+        items: items.map((i) => ({ name: i.name, qty: i.qty, isVeg: i.isVeg, note: i.note })),
+        status: "NEW",
+        created_at: now,
+        updated_at: now,
+      });
+    }
+
+    const kotId = String(kotRows[0].id);
+
+    const ordInsert = await supabase.from("orders").insert([orderRow]);
     if (ordInsert.error) {
+      // Handle concurrent webhook retry hitting unique index on external_order_id atomically
+      if (
+        ordInsert.error.code === "23505" ||
+        /duplicate key|unique constraint|idx_orders_external_order_id_unique/i.test(ordInsert.error.message)
+      ) {
+        const { data: racedOrder } = await supabase
+          .from("orders")
+          .select("id, order_number")
+          .eq("external_order_id", externalOrderId)
+          .maybeSingle();
+        return NextResponse.json({
+          ok: true,
+          mode: "supabase",
+          deduplicated: true,
+          orderId: racedOrder?.id,
+          orderNumber: racedOrder?.order_number,
+          message: `Order ${externalOrderId} was already imported.`,
+        });
+      }
       return NextResponse.json({ ok: false, error: ordInsert.error.message }, { status: 500 });
+    }
+
+    let kotInsert = await supabase.from("kot_tickets").insert(kotRows);
+    if (kotInsert.error && /station_id|station_name|schema cache|column/i.test(kotInsert.error.message)) {
+      const legacyKotRows = kotRows.map((row) => {
+        const copy = { ...row };
+        delete copy.station_id;
+        delete copy.station_name;
+        return copy;
+      });
+      kotInsert = await supabase.from("kot_tickets").insert(legacyKotRows);
     }
     if (kotInsert.error) {
       return NextResponse.json({ ok: false, error: kotInsert.error.message }, { status: 500 });
@@ -298,8 +403,20 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    if (stockUpdates.length) await Promise.all(stockUpdates);
-    if (newLogs.length) await supabase.from("stock_logs").insert(newLogs);
+    if (stockUpdates.length) {
+      const stockResults = (await Promise.all(stockUpdates)) as Array<{ error?: { message: string } | null }>;
+      for (const r of stockResults) {
+        if (r?.error) {
+          console.warn("[UrbanPiper Webhook] Stock update failed:", r.error.message);
+        }
+      }
+    }
+    if (newLogs.length) {
+      const logRes = await supabase.from("stock_logs").insert(newLogs);
+      if (logRes.error) {
+        console.warn("[UrbanPiper Webhook] Stock log insert failed:", logRes.error.message);
+      }
+    }
 
     return NextResponse.json({
       ok: true,

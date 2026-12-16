@@ -16,7 +16,7 @@ export function DishImage({
   if (!src || failed) {
     return (
       <div
-        className={`${className} bg-slate-100 flex flex-col items-center justify-center text-slate-400 select-none`}
+        className={`${className} bg-zinc-100 dark:bg-white/5 flex flex-col items-center justify-center text-zinc-400 dark:text-zinc-500 select-none`}
         aria-label={alt}
       >
         <svg
@@ -45,7 +45,7 @@ export function DishImage({
       alt={alt}
       loading="lazy"
       onError={() => setFailed(true)}
-      className={`${className} object-cover bg-slate-100`}
+      className={`${className} object-cover bg-zinc-100 dark:bg-white/5`}
     />
   );
 }

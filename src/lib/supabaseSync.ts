@@ -5,12 +5,17 @@ import type {
   Bill,
   Category,
   DiningTable,
+  Expense,
+  ExpenseCategory,
+  ExpensePaymentSource,
   InventoryItem,
   InventoryUnit,
+  KitchenStation,
   KotStatus,
   KotTicket,
   KotTicketItem,
   MenuItem,
+  ModifierGroup,
   Order,
   OrderChannel,
   OrderItem,
@@ -39,6 +44,7 @@ export interface PosDataSnapshot {
   kots: KotTicket[];
   bills: Bill[];
   auditLogs?: AuditLog[];
+  expenses?: Expense[];
   nextOrderNumber: number;
   nextKotNumber: number;
   nextBillNumber: number;
@@ -47,6 +53,23 @@ export interface PosDataSnapshot {
 // ---------- Row <-> Domain mappers ----------
 
 const toSettingsRow = (s: RestaurantSettings) => ({
+  id: "default",
+  name: s.name,
+  address: s.address,
+  phone: s.phone,
+  gstin: s.gstin,
+  fssai: s.fssai,
+  gst_percent: s.gstPercent,
+  service_charge_percent: s.serviceChargePercent,
+  upi_id: s.upiId ?? "",
+  upi_payee_name: s.upiPayeeName ?? "",
+  upi_lock_amount: Boolean(s.upiLockAmount),
+  multi_station_kot_enabled: Boolean(s.multiStationKotEnabled),
+  kitchen_stations: s.kitchenStations ?? [],
+  updated_at: new Date().toISOString(),
+});
+
+const toSettingsRowNoStations = (s: RestaurantSettings) => ({
   id: "default",
   name: s.name,
   address: s.address,
@@ -87,18 +110,35 @@ const toLegacySettingsRow = (s: RestaurantSettings) => ({
   updated_at: new Date().toISOString(),
 });
 
+const SCHEMA_MISMATCH_RE = /schema cache|column|relation|does not exist|constraint|check violation/i;
+
+function assertOk(res: { error: { message: string } | null }, context: string) {
+  if (res.error) {
+    throw new Error(`[${context}] ${res.error.message}`);
+  }
+}
+
 async function upsertSettingsSafe(client: SupabaseClient, s: RestaurantSettings) {
   const res = await client.from("restaurant_settings").upsert([toSettingsRow(s)]);
   if (!res.error) return;
-  if (/upi_id|upi_payee_name|upi_lock_amount|schema cache|column/i.test(res.error.message)) {
-    // Step 2: retry with upi_id + upi_payee_name (in case only upi_lock_amount column is missing)
-    const res2 = await client.from("restaurant_settings").upsert([toSettingsRowNoLock(s)]);
-    if (!res2.error) return;
-    if (/upi_id|upi_payee_name|schema cache|column/i.test(res2.error.message)) {
-      // Step 3: legacy schema without any UPI columns
-      await client.from("restaurant_settings").upsert([toLegacySettingsRow(s)]);
+  if (/multi_station_kot_enabled|kitchen_stations|upi_id|upi_payee_name|upi_lock_amount|schema cache|column/i.test(res.error.message)) {
+    const res1 = await client.from("restaurant_settings").upsert([toSettingsRowNoStations(s)]);
+    if (!res1.error) return;
+    if (/upi_id|upi_payee_name|upi_lock_amount|schema cache|column/i.test(res1.error.message)) {
+      const res2 = await client.from("restaurant_settings").upsert([toSettingsRowNoLock(s)]);
+      if (!res2.error) return;
+      if (/upi_id|upi_payee_name|schema cache|column/i.test(res2.error.message)) {
+        const res3 = await client.from("restaurant_settings").upsert([toLegacySettingsRow(s)]);
+        assertOk(res3, "restaurant_settings");
+        return;
+      }
+      assertOk(res2, "restaurant_settings");
+      return;
     }
+    assertOk(res1, "restaurant_settings");
+    return;
   }
+  assertOk(res, "restaurant_settings");
 }
 
 const fromSettingsRow = (r: Record<string, unknown>): RestaurantSettings => ({
@@ -113,6 +153,12 @@ const fromSettingsRow = (r: Record<string, unknown>): RestaurantSettings => ({
   upiId: "upi_id" in r ? String(r.upi_id ?? "") : undefined,
   upiPayeeName: "upi_payee_name" in r ? String(r.upi_payee_name ?? "") : undefined,
   upiLockAmount: "upi_lock_amount" in r ? Boolean(r.upi_lock_amount) : undefined,
+  multiStationKotEnabled:
+    "multi_station_kot_enabled" in r ? Boolean(r.multi_station_kot_enabled) : undefined,
+  kitchenStations:
+    "kitchen_stations" in r && Array.isArray(r.kitchen_stations) && r.kitchen_stations.length > 0
+      ? (r.kitchen_stations as KitchenStation[])
+      : undefined,
 });
 
 const toStaffRow = (s: Staff) => ({
@@ -167,12 +213,37 @@ const toCategoryRow = (c: Category) => ({
   id: c.id,
   name: c.name,
   sort: c.sort,
+  kitchen_station_id: c.kitchenStationId ?? null,
 });
+
+const toLegacyCategoryRow = (c: Category) => ({
+  id: c.id,
+  name: c.name,
+  sort: c.sort,
+});
+
+async function upsertCategoriesSafe(client: SupabaseClient, cats: Category[]) {
+  if (cats.length === 0) return;
+  const res = await client.from("categories").upsert(cats.map(toCategoryRow));
+  if (!res.error) return;
+  if (/kitchen_station_id|schema cache|column/i.test(res.error.message)) {
+    const res2 = await client.from("categories").upsert(cats.map(toLegacyCategoryRow));
+    assertOk(res2, "categories");
+    return;
+  }
+  assertOk(res, "categories");
+}
 
 const fromCategoryRow = (r: Record<string, unknown>): Category => ({
   id: String(r.id),
   name: String(r.name),
   sort: Number(r.sort ?? 0),
+  kitchenStationId:
+    "kitchen_station_id" in r
+      ? r.kitchen_station_id
+        ? String(r.kitchen_station_id)
+        : undefined
+      : undefined,
 });
 
 const toMenuRow = (m: MenuItem) => ({
@@ -183,7 +254,48 @@ const toMenuRow = (m: MenuItem) => ({
   is_veg: m.isVeg,
   available: m.available,
   image_url: m.imageUrl ?? null,
+  modifier_groups: m.modifierGroups ?? [],
+  kitchen_station_id: m.kitchenStationId ?? null,
 });
+
+const toMenuRowNoStation = (m: MenuItem) => ({
+  id: m.id,
+  name: m.name,
+  category_id: m.categoryId,
+  price: m.price,
+  is_veg: m.isVeg,
+  available: m.available,
+  image_url: m.imageUrl ?? null,
+  modifier_groups: m.modifierGroups ?? [],
+});
+
+const toLegacyMenuRow = (m: MenuItem) => ({
+  id: m.id,
+  name: m.name,
+  category_id: m.categoryId,
+  price: m.price,
+  is_veg: m.isVeg,
+  available: m.available,
+  image_url: m.imageUrl ?? null,
+});
+
+async function upsertMenuSafe(client: SupabaseClient, items: MenuItem[]) {
+  if (items.length === 0) return;
+  const res = await client.from("menu_items").upsert(items.map(toMenuRow));
+  if (!res.error) return;
+  if (/kitchen_station_id|modifier_groups|schema cache|column/i.test(res.error.message)) {
+    const res2 = await client.from("menu_items").upsert(items.map(toMenuRowNoStation));
+    if (!res2.error) return;
+    if (/modifier_groups|schema cache|column/i.test(res2.error.message)) {
+      const res3 = await client.from("menu_items").upsert(items.map(toLegacyMenuRow));
+      assertOk(res3, "menu_items");
+      return;
+    }
+    assertOk(res2, "menu_items");
+    return;
+  }
+  assertOk(res, "menu_items");
+}
 
 const fromMenuRow = (r: Record<string, unknown>): MenuItem => ({
   id: String(r.id),
@@ -193,6 +305,16 @@ const fromMenuRow = (r: Record<string, unknown>): MenuItem => ({
   isVeg: Boolean(r.is_veg),
   available: Boolean(r.available),
   imageUrl: r.image_url ? String(r.image_url) : undefined,
+  modifierGroups:
+    "modifier_groups" in r && Array.isArray(r.modifier_groups)
+      ? (r.modifier_groups as ModifierGroup[])
+      : undefined,
+  kitchenStationId:
+    "kitchen_station_id" in r
+      ? r.kitchen_station_id
+        ? String(r.kitchen_station_id)
+        : undefined
+      : undefined,
 });
 
 const toInventoryRow = (i: InventoryItem) => ({
@@ -274,11 +396,39 @@ const toKotRow = (k: KotTicket) => ({
   channel: k.channel,
   table_name: k.tableName ?? null,
   external_order_id: k.externalOrderId ?? null,
+  station_id: k.stationId ?? null,
+  station_name: k.stationName ?? null,
   items: k.items,
   status: k.status,
   created_at: k.createdAt,
   updated_at: k.updatedAt,
 });
+
+const toLegacyKotRow = (k: KotTicket) => ({
+  id: k.id,
+  kot_number: k.kotNumber,
+  order_id: k.orderId,
+  order_number: k.orderNumber,
+  channel: k.channel,
+  table_name: k.tableName ?? null,
+  external_order_id: k.externalOrderId ?? null,
+  items: k.items,
+  status: k.status,
+  created_at: k.createdAt,
+  updated_at: k.updatedAt,
+});
+
+async function upsertKotsSafe(client: SupabaseClient, kots: KotTicket[]) {
+  if (kots.length === 0) return;
+  const res = await client.from("kot_tickets").upsert(kots.map(toKotRow));
+  if (!res.error) return;
+  if (/station_id|station_name|schema cache|column/i.test(res.error.message)) {
+    const res2 = await client.from("kot_tickets").upsert(kots.map(toLegacyKotRow));
+    assertOk(res2, "kot_tickets");
+    return;
+  }
+  assertOk(res, "kot_tickets");
+}
 
 const fromKotRow = (r: Record<string, unknown>): KotTicket => ({
   id: String(r.id),
@@ -288,6 +438,8 @@ const fromKotRow = (r: Record<string, unknown>): KotTicket => ({
   channel: r.channel as OrderChannel,
   tableName: r.table_name ? String(r.table_name) : undefined,
   externalOrderId: r.external_order_id ? String(r.external_order_id) : undefined,
+  stationId: r.station_id ? String(r.station_id) : undefined,
+  stationName: r.station_name ? String(r.station_name) : undefined,
   items: Array.isArray(r.items) ? (r.items as KotTicketItem[]) : [],
   status: r.status as KotStatus,
   createdAt: String(r.created_at),
@@ -309,6 +461,7 @@ const toBillRow = (b: Bill) => ({
   sgst: b.sgst,
   total: b.total,
   payment_method: b.paymentMethod,
+  payment_split: b.paymentSplit ?? null,
   paid_at: b.paidAt,
   staff_name: b.staffName,
   voided: Boolean(b.voided),
@@ -332,6 +485,7 @@ const toLegacyBillRow = (b: Bill) => ({
   sgst: b.sgst,
   total: b.total,
   payment_method: b.paymentMethod,
+  payment_split: b.paymentSplit ?? null,
   paid_at: b.paidAt,
   staff_name: b.staffName,
 });
@@ -339,9 +493,13 @@ const toLegacyBillRow = (b: Bill) => ({
 async function upsertBillsSafe(client: SupabaseClient, bills: Bill[]) {
   if (!bills.length) return;
   const res = await client.from("bills").upsert(bills.map(toBillRow));
-  if (res.error && /voided|void_reason|voided_by|voided_at|schema cache|column/i.test(res.error.message)) {
-    await client.from("bills").upsert(bills.map(toLegacyBillRow));
+  if (!res.error) return;
+  if (/payment_split|voided|void_reason|voided_by|voided_at|schema cache|column/i.test(res.error.message)) {
+    const res2 = await client.from("bills").upsert(bills.map(toLegacyBillRow));
+    assertOk(res2, "bills");
+    return;
   }
+  assertOk(res, "bills");
 }
 
 const fromBillRow = (r: Record<string, unknown>): Bill => ({
@@ -359,6 +517,10 @@ const fromBillRow = (r: Record<string, unknown>): Bill => ({
   sgst: Number(r.sgst ?? 0),
   total: Number(r.total ?? 0),
   paymentMethod: r.payment_method as PaymentMethod,
+  paymentSplit:
+    "payment_split" in r && r.payment_split && typeof r.payment_split === "object" && !Array.isArray(r.payment_split)
+      ? (r.payment_split as Partial<Record<PaymentMethod, number>>)
+      : undefined,
   paidAt: String(r.paid_at),
   staffName: String(r.staff_name ?? "Cashier"),
   voided: "voided" in r ? Boolean(r.voided) : undefined,
@@ -391,6 +553,38 @@ const fromAuditLogRow = (r: Record<string, unknown>): AuditLog => ({
   createdAt: String(r.created_at),
 });
 
+const toExpenseRow = (e: Expense) => ({
+  id: e.id,
+  title: e.title,
+  category: e.category,
+  amount: e.amount,
+  payment_source: e.paymentSource,
+  paid_to: e.paidTo ?? null,
+  note: e.note ?? null,
+  created_at: e.createdAt,
+  recorded_by: e.recordedBy,
+  voided: Boolean(e.voided),
+  void_reason: e.voidReason ?? null,
+  voided_by: e.voidedBy ?? null,
+  voided_at: e.voidedAt ?? null,
+});
+
+const fromExpenseRow = (r: Record<string, unknown>): Expense => ({
+  id: String(r.id),
+  title: String(r.title ?? ""),
+  category: (r.category as ExpenseCategory) ?? "OTHER",
+  amount: Number(r.amount ?? 0),
+  paymentSource: (r.payment_source as ExpensePaymentSource) ?? "CASH",
+  paidTo: r.paid_to ? String(r.paid_to) : undefined,
+  note: r.note ? String(r.note) : undefined,
+  createdAt: String(r.created_at),
+  recordedBy: String(r.recorded_by ?? "Cashier"),
+  voided: Boolean(r.voided),
+  voidReason: r.void_reason ? String(r.void_reason) : undefined,
+  voidedBy: r.voided_by ? String(r.voided_by) : undefined,
+  voidedAt: r.voided_at ? String(r.voided_at) : undefined,
+});
+
 // ---------- Fetch & Auto-Seed ----------
 
 export async function fetchAllFromSupabase(
@@ -411,6 +605,7 @@ export async function fetchAllFromSupabase(
     kotsRes,
     billsRes,
     auditRes,
+    expensesRes,
   ] = await Promise.all([
     client.from("restaurant_settings").select("*").eq("id", "default").maybeSingle(),
     client.from("staff").select("*").order("created_at", { ascending: true }),
@@ -425,6 +620,7 @@ export async function fetchAllFromSupabase(
     client.from("kot_tickets").select("*").order("created_at", { ascending: false }).limit(300),
     client.from("bills").select("*").order("paid_at", { ascending: false }).limit(500),
     client.from("audit_logs").select("*").order("created_at", { ascending: false }).limit(300),
+    client.from("expenses").select("*").order("created_at", { ascending: false }).limit(500),
   ]);
 
   const firstError = [
@@ -467,9 +663,14 @@ export async function fetchAllFromSupabase(
   const bills = (billsRes.data ?? []).map(fromBillRow);
 
   const seedImgById = Object.fromEntries(seedFallback.menu.map((m) => [m.id, m.imageUrl]));
+  const seedModById = Object.fromEntries(seedFallback.menu.map((m) => [m.id, m.modifierGroups]));
   const menu = (menuRes.data ?? []).map((row) => {
     const item = fromMenuRow(row);
-    return item.imageUrl ? item : { ...item, imageUrl: seedImgById[item.id] };
+    return {
+      ...item,
+      imageUrl: item.imageUrl ?? seedImgById[item.id],
+      modifierGroups: item.modifierGroups !== undefined ? item.modifierGroups : seedModById[item.id],
+    };
   });
 
   const maxOrderNum = orders.reduce((m, o) => Math.max(m, o.orderNumber), 100);
@@ -503,6 +704,7 @@ export async function fetchAllFromSupabase(
       kots,
       bills,
       auditLogs: auditRes.error ? undefined : (auditRes.data ?? []).map(fromAuditLogRow),
+      expenses: expensesRes.error ? undefined : (expensesRes.data ?? []).map(fromExpenseRow),
       nextOrderNumber: maxOrderNum + 1,
       nextKotNumber: maxKotNum + 1,
       nextBillNumber: maxBillNum + 1,
@@ -515,12 +717,12 @@ export async function seedAllToSupabase(client: SupabaseClient, seed: PosDataSna
   await upsertSettingsSafe(client, seed.settings);
   if (seed.staff.length) await client.from("staff").upsert(seed.staff.map(toStaffRow));
   if (seed.zones.length) await client.from("zones").upsert(seed.zones.map(toZoneRow));
-  if (seed.categories.length) await client.from("categories").upsert(seed.categories.map(toCategoryRow));
+  if (seed.categories.length) await upsertCategoriesSafe(client, seed.categories);
   if (seed.inventory.length) await client.from("inventory_items").upsert(seed.inventory.map(toInventoryRow));
 
   // Children next
   if (seed.tables.length) await client.from("dining_tables").upsert(seed.tables.map(toTableRow));
-  if (seed.menu.length) await client.from("menu_items").upsert(seed.menu.map(toMenuRow));
+  if (seed.menu.length) await upsertMenuSafe(client, seed.menu);
 
   const recipeRows = Object.entries(seed.recipes).flatMap(([menuItemId, lines]) =>
     lines.map((l) => ({
@@ -567,24 +769,76 @@ export async function syncDiffToSupabase(
   const kotsDiff = diffById(prev.kots, next.kots);
   const billsDiff = diffById(prev.bills, next.bills);
   const auditDiff = diffById(prev.auditLogs ?? [], next.auditLogs ?? []);
+  const expensesDiff = diffById(prev.expenses ?? [], next.expenses ?? []);
 
   // Upsert parent tables first so FK constraints always succeed
-  if (zonesDiff.upserts.length) await client.from("zones").upsert(zonesDiff.upserts.map(toZoneRow));
-  if (categoriesDiff.upserts.length) await client.from("categories").upsert(categoriesDiff.upserts.map(toCategoryRow));
-  if (invDiff.upserts.length) await client.from("inventory_items").upsert(invDiff.upserts.map(toInventoryRow));
-  if (menuDiff.upserts.length) await client.from("menu_items").upsert(menuDiff.upserts.map(toMenuRow));
+  if (zonesDiff.upserts.length) {
+    assertOk(await client.from("zones").upsert(zonesDiff.upserts.map(toZoneRow)), "zones");
+  }
+  if (categoriesDiff.upserts.length) await upsertCategoriesSafe(client, categoriesDiff.upserts);
+  if (invDiff.upserts.length) {
+    assertOk(await client.from("inventory_items").upsert(invDiff.upserts.map(toInventoryRow)), "inventory_items");
+  }
+  if (menuDiff.upserts.length) await upsertMenuSafe(client, menuDiff.upserts);
 
-  // Upsert remaining tables in parallel
-  if (staffDiff.upserts.length) ops.push(Promise.resolve(client.from("staff").upsert(staffDiff.upserts.map(toStaffRow))));
-  if (tablesDiff.upserts.length) ops.push(Promise.resolve(client.from("dining_tables").upsert(tablesDiff.upserts.map(toTableRow))));
-  if (logsDiff.upserts.length) ops.push(Promise.resolve(client.from("stock_logs").upsert(logsDiff.upserts.map(toStockLogRow))));
-  if (ordersDiff.upserts.length) ops.push(Promise.resolve(client.from("orders").upsert(ordersDiff.upserts.map(toOrderRow))));
-  if (kotsDiff.upserts.length) ops.push(Promise.resolve(client.from("kot_tickets").upsert(kotsDiff.upserts.map(toKotRow))));
+  // Upsert remaining tables in parallel (throw on any real network/DB failure so offline queue preserves edits)
+  if (staffDiff.upserts.length) {
+    ops.push(
+      Promise.resolve(client.from("staff").upsert(staffDiff.upserts.map(toStaffRow))).then((res) =>
+        assertOk(res, "staff")
+      )
+    );
+  }
+  if (tablesDiff.upserts.length) {
+    ops.push(
+      Promise.resolve(client.from("dining_tables").upsert(tablesDiff.upserts.map(toTableRow))).then((res) =>
+        assertOk(res, "dining_tables")
+      )
+    );
+  }
+  if (logsDiff.upserts.length) {
+    ops.push(
+      Promise.resolve(client.from("stock_logs").upsert(logsDiff.upserts.map(toStockLogRow))).then((res) =>
+        assertOk(res, "stock_logs")
+      )
+    );
+  }
+  if (ordersDiff.upserts.length) {
+    ops.push(
+      Promise.resolve(client.from("orders").upsert(ordersDiff.upserts.map(toOrderRow))).then((res) =>
+        assertOk(res, "orders")
+      )
+    );
+  }
+  if (kotsDiff.upserts.length) ops.push(upsertKotsSafe(client, kotsDiff.upserts));
   if (billsDiff.upserts.length) ops.push(upsertBillsSafe(client, billsDiff.upserts));
   if (auditDiff.upserts.length) {
     ops.push(
-      Promise.resolve(client.from("audit_logs").upsert(auditDiff.upserts.map(toAuditLogRow))).catch(() => {
-        /* ignore if audit_logs table not yet created in Supabase */
+      Promise.resolve(client.from("audit_logs").upsert(auditDiff.upserts.map(toAuditLogRow))).then((res) => {
+        if (!res.error) return;
+        if (SCHEMA_MISMATCH_RE.test(res.error.message)) {
+          console.warn(
+            "[POS Sync] audit_logs upsert skipped (ensure audit_logs table & APPLY_DISCOUNT/VOID_EXPENSE constraints exist in Supabase):",
+            res.error.message
+          );
+          return;
+        }
+        assertOk(res, "audit_logs");
+      })
+    );
+  }
+  if (expensesDiff.upserts.length) {
+    ops.push(
+      Promise.resolve(client.from("expenses").upsert(expensesDiff.upserts.map(toExpenseRow))).then((res) => {
+        if (!res.error) return;
+        if (SCHEMA_MISMATCH_RE.test(res.error.message)) {
+          console.warn(
+            "[POS Sync] expenses upsert skipped (run pos/supabase/schema.sql in Supabase SQL Editor to create public.expenses):",
+            res.error.message
+          );
+          return;
+        }
+        assertOk(res, "expenses");
       })
     );
   }
@@ -596,14 +850,17 @@ export async function syncDiffToSupabase(
       const prevLines = prev.recipes[menuItemId] ?? [];
       const nextLines = next.recipes[menuItemId] ?? [];
       if (JSON.stringify(prevLines) !== JSON.stringify(nextLines)) {
-        await client.from("dish_recipes").delete().eq("menu_item_id", menuItemId);
+        assertOk(await client.from("dish_recipes").delete().eq("menu_item_id", menuItemId), "dish_recipes delete");
         if (nextLines.length > 0) {
-          await client.from("dish_recipes").upsert(
-            nextLines.map((l) => ({
-              menu_item_id: menuItemId,
-              inventory_item_id: l.inventoryItemId,
-              qty_per_dish: l.qtyPerDish,
-            }))
+          assertOk(
+            await client.from("dish_recipes").upsert(
+              nextLines.map((l) => ({
+                menu_item_id: menuItemId,
+                inventory_item_id: l.inventoryItemId,
+                qty_per_dish: l.qtyPerDish,
+              }))
+            ),
+            "dish_recipes upsert"
           );
         }
       }
@@ -611,15 +868,49 @@ export async function syncDiffToSupabase(
   }
 
   // Delete child rows before parent rows
-  if (tablesDiff.deletes.length) await client.from("dining_tables").delete().in("id", tablesDiff.deletes);
-  if (menuDiff.deletes.length) await client.from("menu_items").delete().in("id", menuDiff.deletes);
-  if (invDiff.deletes.length) await client.from("inventory_items").delete().in("id", invDiff.deletes);
-  if (zonesDiff.deletes.length) await client.from("zones").delete().in("id", zonesDiff.deletes);
-  if (categoriesDiff.deletes.length) await client.from("categories").delete().in("id", categoriesDiff.deletes);
-  if (staffDiff.deletes.length) ops.push(Promise.resolve(client.from("staff").delete().in("id", staffDiff.deletes)));
-  if (ordersDiff.deletes.length) ops.push(Promise.resolve(client.from("orders").delete().in("id", ordersDiff.deletes)));
-  if (kotsDiff.deletes.length) ops.push(Promise.resolve(client.from("kot_tickets").delete().in("id", kotsDiff.deletes)));
-  if (billsDiff.deletes.length) ops.push(Promise.resolve(client.from("bills").delete().in("id", billsDiff.deletes)));
+  if (tablesDiff.deletes.length) {
+    assertOk(await client.from("dining_tables").delete().in("id", tablesDiff.deletes), "dining_tables delete");
+  }
+  if (menuDiff.deletes.length) {
+    assertOk(await client.from("menu_items").delete().in("id", menuDiff.deletes), "menu_items delete");
+  }
+  if (invDiff.deletes.length) {
+    assertOk(await client.from("inventory_items").delete().in("id", invDiff.deletes), "inventory_items delete");
+  }
+  if (zonesDiff.deletes.length) {
+    assertOk(await client.from("zones").delete().in("id", zonesDiff.deletes), "zones delete");
+  }
+  if (categoriesDiff.deletes.length) {
+    assertOk(await client.from("categories").delete().in("id", categoriesDiff.deletes), "categories delete");
+  }
+  if (staffDiff.deletes.length) {
+    ops.push(
+      Promise.resolve(client.from("staff").delete().in("id", staffDiff.deletes)).then((res) =>
+        assertOk(res, "staff delete")
+      )
+    );
+  }
+  if (ordersDiff.deletes.length) {
+    ops.push(
+      Promise.resolve(client.from("orders").delete().in("id", ordersDiff.deletes)).then((res) =>
+        assertOk(res, "orders delete")
+      )
+    );
+  }
+  if (kotsDiff.deletes.length) {
+    ops.push(
+      Promise.resolve(client.from("kot_tickets").delete().in("id", kotsDiff.deletes)).then((res) =>
+        assertOk(res, "kot_tickets delete")
+      )
+    );
+  }
+  if (billsDiff.deletes.length) {
+    ops.push(
+      Promise.resolve(client.from("bills").delete().in("id", billsDiff.deletes)).then((res) =>
+        assertOk(res, "bills delete")
+      )
+    );
+  }
 
   if (ops.length) await Promise.all(ops);
 }
@@ -638,4 +929,5 @@ export const REALTIME_TABLES = [
   "kot_tickets",
   "bills",
   "audit_logs",
+  "expenses",
 ] as const;

@@ -4,8 +4,10 @@ import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { AlertTriangleIcon, BoxesIcon, CloseIcon, MinusIcon, PlusIcon, SearchIcon, VegBadge } from "@/components/Icons";
 import { LowStockModal } from "@/components/LowStockModal";
+import { Modal, modalBtnPrimary, modalBtnSecondary, modalInput } from "@/components/Modal";
 import { useStore } from "@/lib/store";
 import type { InventoryItem, InventoryUnit, RecipeLine } from "@/lib/types";
+import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 
 const UNITS: InventoryUnit[] = ["kg", "g", "L", "ml", "pcs"];
 
@@ -44,6 +46,26 @@ export default function InventoryPage() {
   // Recipe editor modal
   const [editingDishId, setEditingDishId] = useState<string | null>(null);
   const [draftLines, setDraftLines] = useState<RecipeLine[]>([]);
+  const [deletingInv, setDeletingInv] = useState<InventoryItem | null>(null);
+  const [editingMin, setEditingMin] = useState<InventoryItem | null>(null);
+  const [minDraft, setMinDraft] = useState("");
+  const [minError, setMinError] = useState("");
+
+  useEscapeKey(adjusting !== null, () => setAdjusting(null));
+  useEscapeKey(editingDishId !== null, () => setEditingDishId(null));
+  useEscapeKey(deletingInv !== null, () => setDeletingInv(null));
+
+  function saveMinStock(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!editingMin) return;
+    const value = Number(minDraft);
+    if (minDraft.trim() === "" || Number.isNaN(value) || value < 0) {
+      setMinError("Enter a number of 0 or more.");
+      return;
+    }
+    updateInventoryItem(editingMin.id, { minStock: value });
+    setEditingMin(null);
+  }
 
   const lowStockItems = inventory.filter((i) => i.currentStock <= i.minStock);
   const totalStockValue = Math.round(inventory.reduce((s, i) => s + i.currentStock * i.costPerUnit, 0));
@@ -297,7 +319,7 @@ export default function InventoryPage() {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-2 border-t border-zinc-100">
+                  <div className="flex items-center gap-2 pt-2 border-t border-zinc-100 dark:border-white/10">
                     <button
                       type="button"
                       onClick={() => {
@@ -325,10 +347,9 @@ export default function InventoryPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        const nextMin = prompt(`New min stock alert for ${item.name} (${item.unit}):`, String(item.minStock));
-                        if (nextMin !== null && !Number.isNaN(Number(nextMin))) {
-                          updateInventoryItem(item.id, { minStock: Math.max(0, Number(nextMin)) });
-                        }
+                        setEditingMin(item);
+                        setMinDraft(String(item.minStock));
+                        setMinError("");
                       }}
                       className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 text-xs font-bold"
                     >
@@ -336,7 +357,7 @@ export default function InventoryPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => deleteInventoryItem(item.id)}
+                      onClick={() => setDeletingInv(item)}
                       className="px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 text-red-700 dark:text-red-300 text-xs font-bold ml-auto"
                     >
                       Delete
@@ -435,8 +456,18 @@ export default function InventoryPage() {
 
       {/* Restock / Deduct Modal */}
       {adjusting && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={submitAdjustment} className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-3">
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${adjusting.mode === "IN" ? "Restock" : "Deduct"} ${adjusting.item.name}`}
+          onClick={() => setAdjusting(null)}
+        >
+          <form
+            onSubmit={submitAdjustment}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-3xl p-6 shadow-2xl space-y-3 pos-modal-in"
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">
                 {adjusting.mode === "IN" ? "Restock" : "Deduct"} {adjusting.item.name}
@@ -500,8 +531,17 @@ export default function InventoryPage() {
 
       {/* Recipe Editor Modal */}
       {editingDish && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-4">
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Recipe for ${editingDish.name}`}
+          onClick={() => setEditingDishId(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-3xl p-6 shadow-2xl space-y-4 pos-modal-in"
+          >
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Recipe: {editingDish.name}</h3>
@@ -570,7 +610,7 @@ export default function InventoryPage() {
               <span>Add Ingredient</span>
             </button>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100">
+            <div className="flex justify-end gap-2 pt-2 border-t border-zinc-100 dark:border-white/10">
               <button
                 type="button"
                 onClick={() => setEditingDishId(null)}
@@ -592,6 +632,104 @@ export default function InventoryPage() {
           </div>
         </div>
       )}
+      {/* Delete Ingredient Confirmation Modal */}
+      {deletingInv && (() => {
+        const linkedDishesCount = Object.values(recipes).filter((lines) =>
+          lines.some((l) => l.inventoryItemId === deletingInv.id)
+        ).length;
+        return (
+          <div
+            className={OVERLAY_CLASS}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Delete ${deletingInv.name}`}
+            onClick={() => setDeletingInv(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 p-6 space-y-4 pos-modal-in"
+            >
+              <div>
+                <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Delete Ingredient?</h3>
+                <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">
+                  Remove <span className="font-bold text-zinc-900 dark:text-zinc-100">{deletingInv.name}</span> from inventory?
+                  {linkedDishesCount > 0 && (
+                    <>
+                      {" "}It is currently mapped in{" "}
+                      <span className="font-bold text-red-700 dark:text-red-400">
+                        {linkedDishesCount} dish recipe{linkedDishesCount === 1 ? "" : "s"}
+                      </span>{" "}
+                      and will be removed from those recipes too.
+                    </>
+                  )}
+                </p>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setDeletingInv(null)}
+                  className="px-4 min-h-11 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-sm font-bold text-zinc-700 dark:text-zinc-200"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    deleteInventoryItem(deletingInv.id);
+                    setDeletingInv(null);
+                  }}
+                  className="px-4 min-h-11 py-2 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-sm font-extrabold shadow-xs transition-all"
+                >
+                  Delete Ingredient
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+      <Modal
+        open={editingMin !== null}
+        title="Edit Min Stock Alert"
+        description={editingMin ? `${editingMin.name} · current ${editingMin.currentStock} ${editingMin.unit}` : undefined}
+        onClose={() => setEditingMin(null)}
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setEditingMin(null)} className={modalBtnSecondary}>
+              Cancel
+            </button>
+            <button type="button" onClick={() => saveMinStock()} className={modalBtnPrimary}>
+              Save
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={saveMinStock}>
+          <label htmlFor="min-stock-input" className="block text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
+            Alert when stock falls to
+          </label>
+          <div className="relative">
+            <input
+              id="min-stock-input"
+              type="number"
+              inputMode="decimal"
+              min={0}
+              step="any"
+              autoFocus
+              value={minDraft}
+              onChange={(e) => {
+                setMinDraft(e.target.value);
+                setMinError("");
+              }}
+              className={`${modalInput} pr-14 tabular-nums`}
+            />
+            <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-zinc-400">
+              {editingMin?.unit}
+            </span>
+          </div>
+          {minError && <p className="mt-2 text-xs font-semibold text-red-600 dark:text-red-400">{minError}</p>}
+        </form>
+      </Modal>
     </AppShell>
   );
 }

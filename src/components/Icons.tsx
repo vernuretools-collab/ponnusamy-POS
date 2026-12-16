@@ -373,6 +373,14 @@ export function MaximizeIcon({ size, ...props }: IconProps) {
   );
 }
 
+export function ChevronDownIcon({ size, ...props }: IconProps) {
+  return (
+    <svg {...base(size)} {...props}>
+      <polyline points="6 9 12 15 18 9" />
+    </svg>
+  );
+}
+
 /** Standard Indian FSSAI-style Veg / Non-Veg indicator icon */
 export function VegBadge({ isVeg }: { isVeg: boolean }) {
   const color = isVeg ? "#15803D" : "#B91C1C";

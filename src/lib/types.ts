@@ -35,10 +35,56 @@ export interface DiningTable {
   blockedReason?: string;
 }
 
+export interface KitchenStation {
+  id: string;
+  name: string;
+  color: string;
+  /** Built-in fallback station (Main Kitchen) can be renamed but not deleted. */
+  builtIn: boolean;
+  sort: number;
+}
+
 export interface Category {
   id: string;
   name: string;
   sort: number;
+  /** Default kitchen station used when Multi-Station KOT Routing is enabled. */
+  kitchenStationId?: string;
+}
+
+export type ModifierGroupKind = "PORTION" | "PREP" | "ADDON";
+
+export interface ModifierOption {
+  id: string;
+  name: string;
+  /** Price delta in INR relative to base dish price (e.g. -80 for Half, 0 for Medium, +25 for Extra Ghee). */
+  priceDelta: number;
+  isDefault?: boolean;
+  /** Optional portion multiplier applied to base dish recipe deduction (e.g. 0.6 for Half, 1.0 for Full, 1.5 for Large). */
+  recipeMultiplier?: number;
+  /** Optional extra ingredient deducted from inventory when this add-on is selected. */
+  extraRecipe?: RecipeLine;
+}
+
+export interface ModifierGroup {
+  id: string;
+  name: string;
+  /** Rush-hour KOT display order: PORTION -> PREP -> ADDON. */
+  kind?: ModifierGroupKind;
+  required: boolean;
+  multiSelect: boolean;
+  options: ModifierOption[];
+}
+
+export interface SelectedModifier {
+  groupId: string;
+  groupName: string;
+  kind?: ModifierGroupKind;
+  optionId: string;
+  optionName: string;
+  priceDelta: number;
+  recipeMultiplier?: number;
+  extraRecipe?: RecipeLine;
 }
 
 export interface MenuItem {
@@ -49,6 +95,9 @@ export interface MenuItem {
   isVeg: boolean;
   available: boolean;
   imageUrl?: string;
+  modifierGroups?: ModifierGroup[];
+  /** Optional dish-level kitchen station override (overrides Category default in Multi-Station mode). */
+  kitchenStationId?: string;
 }
 
 export type OrderChannel = "DINE_IN" | "TAKEAWAY" | "SWIGGY" | "ZOMATO";
@@ -64,6 +113,10 @@ export interface OrderItem {
   qty: number;
   isVeg: boolean;
   note?: string;
+  /** Selected variants / prep preferences / paid add-ons for this line. */
+  modifiers?: SelectedModifier[];
+  /** Canonical signature of selected modifier option IDs so identical variants merge cleanly. */
+  modifierKey?: string;
   /** Quantity already sent to the kitchen via KOT. */
   kotSentQty: number;
   /** Quantity already settled on earlier split bills for this order. */
@@ -89,6 +142,8 @@ export interface KotTicketItem {
   qty: number;
   isVeg: boolean;
   note?: string;
+  modifiers?: SelectedModifier[];
+  modifierKey?: string;
   cancelledQty?: number;
   cancelReason?: string;
   /** True when this item was added as an extra/add-on to an existing table KOT session. */
@@ -104,6 +159,9 @@ export interface KotTicket {
   channel: OrderChannel;
   tableName?: string;
   externalOrderId?: string;
+  /** Kitchen station ID & snapshot name when routed in Multi-Station mode. Undefined in Single Kitchen mode. */
+  stationId?: string;
+  stationName?: string;
   items: KotTicketItem[];
   status: KotStatus;
   createdAt: string;
@@ -146,6 +204,10 @@ export interface RestaurantSettings {
   upiPayeeName?: string;
   /** True only for Business/Merchant VPAs (pre-fills exact `am=` in QR). Keep false for personal VPAs so BHIM & all apps accept it. */
   upiLockAmount?: boolean;
+  /** False (default) = Single Kitchen unified KOT screen. True = Multi-Station routed KOT screens. */
+  multiStationKotEnabled?: boolean;
+  /** Configured kitchen stations for Multi-Station KOT routing. */
+  kitchenStations?: KitchenStation[];
 }
 
 export type InventoryUnit = "kg" | "g" | "L" | "ml" | "pcs";
@@ -186,7 +248,33 @@ export interface WaiterCall {
   createdAt: string;
 }
 
-export type AuditAction = "CANCEL_KOT_ITEM" | "VOID_BILL";
+export type AuditAction = "CANCEL_KOT_ITEM" | "VOID_BILL" | "VOID_EXPENSE" | "APPLY_DISCOUNT";
+
+export type ExpenseCategory =
+  | "INGREDIENTS"
+  | "UTILITIES"
+  | "STAFF_ADVANCE"
+  | "PACKAGING"
+  | "MAINTENANCE"
+  | "OTHER";
+
+export type ExpensePaymentSource = "CASH" | "UPI" | "BANK";
+
+export interface Expense {
+  id: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number; // INR, positive integer
+  paymentSource: ExpensePaymentSource;
+  paidTo?: string;
+  note?: string;
+  createdAt: string;
+  recordedBy: string;
+  voided?: boolean;
+  voidReason?: string;
+  voidedBy?: string;
+  voidedAt?: string;
+}
 
 export interface AuditLog {
   id: string;

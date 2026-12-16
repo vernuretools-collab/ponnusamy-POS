@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useEscapeKey } from "@/lib/useEscapeKey";
 import { AlertTriangleIcon, CloseIcon, MinusIcon, PlusIcon, ShieldUserIcon } from "./Icons";
 
 interface ManagerAuthModalProps {
@@ -13,7 +14,15 @@ interface ManagerAuthModalProps {
   maxQty?: number;
   itemName?: string;
   unitPrice?: number;
-  onConfirm: (reason: string, managerPin: string, qty: number) => { ok: boolean; error?: string };
+  /** Optional checkbox to restore recipe stock when a KOT item is cancelled before cooking. */
+  showRestoreStockToggle?: boolean;
+  defaultRestoreStock?: boolean;
+  onConfirm: (
+    reason: string,
+    managerPin: string,
+    qty: number,
+    restoreStock?: boolean
+  ) => { ok: boolean; error?: string };
   onClose: () => void;
 }
 
@@ -26,13 +35,17 @@ export function ManagerAuthModal({
   maxQty,
   itemName,
   unitPrice,
+  showRestoreStockToggle = false,
+  defaultRestoreStock = false,
   onConfirm,
   onClose,
 }: ManagerAuthModalProps) {
   const [reason, setReason] = useState("");
   const [pin, setPin] = useState("");
   const [qty, setQty] = useState(1);
+  const [restoreStock, setRestoreStock] = useState(defaultRestoreStock);
   const [error, setError] = useState("");
+  useEscapeKey(true, onClose);
 
   const showQtyPicker = typeof maxQty === "number" && maxQty > 1;
   const safeQty = showQtyPicker ? Math.min(Math.max(1, qty), maxQty) : 1;
@@ -48,7 +61,7 @@ export function ManagerAuthModal({
       setError("Enter a 4-digit Manager or Owner PIN.");
       return;
     }
-    const res = onConfirm(reason.trim(), pin.trim(), safeQty);
+    const res = onConfirm(reason.trim(), pin.trim(), safeQty, showRestoreStockToggle ? restoreStock : false);
     if (!res.ok) {
       setError(res.error ?? "Authorization failed.");
       setPin("");
@@ -59,13 +72,16 @@ export function ManagerAuthModal({
 
   return (
     <div
-      className="fixed inset-0 z-[60] bg-zinc-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
       onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden"
+        className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in"
       >
         {/* Header */}
         <div className="px-6 py-4 bg-red-700 text-white flex items-center justify-between">
@@ -149,6 +165,26 @@ export function ManagerAuthModal({
                 )}
               </div>
             </div>
+          )}
+
+          {/* Optional Restore Recipe Stock Toggle */}
+          {showRestoreStockToggle && (
+            <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-500/10 border border-emerald-200/80 dark:border-emerald-500/30 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={restoreStock}
+                onChange={(e) => setRestoreStock(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded accent-emerald-600 shrink-0"
+              />
+              <div className="text-xs">
+                <div className="font-bold text-emerald-900 dark:text-emerald-200">
+                  Restore ingredients to inventory (not yet cooked)
+                </div>
+                <div className="text-[11px] text-emerald-700/90 dark:text-emerald-300/80 mt-0.5">
+                  Uncheck if the dish was already cooked or wasted in the kitchen.
+                </div>
+              </div>
+            </label>
           )}
 
           {/* Mandatory Reason */}

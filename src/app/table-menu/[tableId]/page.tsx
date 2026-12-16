@@ -3,7 +3,7 @@
 import { useParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { DishImage } from "@/components/DishImage";
-import { BellIcon, CheckIcon, ReceiptIcon, SearchIcon, VegBadge } from "@/components/Icons";
+import { AlertTriangleIcon, BellIcon, CheckIcon, ReceiptIcon, SearchIcon, VegBadge } from "@/components/Icons";
 import { useStore } from "@/lib/store";
 import type { WaiterCallReason } from "@/lib/types";
 
@@ -29,7 +29,7 @@ export default function TableMenuPage() {
 
 function TableMenuInner() {
   const params = useParams<{ tableId: string }>();
-  const { ready, settings, tables, categories, menu, waiterCalls, callWaiter } = useStore();
+  const { ready, settings, tables, categories, menu, inventory, recipes, waiterCalls, callWaiter } = useStore();
   const [selectedCat, setSelectedCat] = useState("ALL");
   const [search, setSearch] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
@@ -48,9 +48,37 @@ function TableMenuInner() {
   const table =
     tables.find((t) => t.id === rawParam) ??
     tables.find((t) => t.name.toLowerCase() === rawParam.toLowerCase()) ??
-    tables[0];
+    null;
 
-  const activeCallsForTable = table ? waiterCalls.filter((c) => c.tableId === table.id) : [];
+  if (!table) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#f6f5f1] dark:bg-[#0f1115] text-zinc-900 dark:text-zinc-50 p-6">
+        <div className="max-w-sm w-full pos-card rounded-3xl p-6 text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto">
+            <AlertTriangleIcon size={24} />
+          </div>
+          <h1 className="text-lg font-extrabold tracking-tight">Table Not Found</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+            This QR link{rawParam ? ` (${rawParam})` : ""} does not match an active table at {settings.name}. Please scan the updated table QR code or ask a staff member for assistance.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const invById = new Map(inventory.map((i) => [i.id, i]));
+  const isDishOutOfStock = (menuItemId: string, available: boolean) => {
+    if (!available) return true;
+    const recipe = recipes[menuItemId] ?? [];
+    for (const line of recipe) {
+      const inv = invById.get(line.inventoryItemId);
+      if (!inv) continue;
+      if (inv.currentStock + 1e-9 < line.qtyPerDish) return true;
+    }
+    return false;
+  };
+
+  const activeCallsForTable = waiterCalls.filter((c) => c.tableId === table.id);
 
   const filteredMenu = menu.filter((m) => {
     const matchCat = selectedCat === "ALL" || m.categoryId === selectedCat;
@@ -164,11 +192,13 @@ function TableMenuInner() {
 
         {/* Visual Menu Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
-          {filteredMenu.map((item) => (
+          {filteredMenu.map((item) => {
+            const soldOut = isDishOutOfStock(item.id, item.available);
+            return (
             <div
               key={item.id}
               className={`rounded-2xl border bg-white dark:bg-[#181a20] border-zinc-200/90 dark:border-white/10 overflow-hidden shadow-2xs flex flex-col justify-between ${
-                !item.available ? "opacity-55" : ""
+                soldOut ? "opacity-55" : ""
               }`}
             >
               <div className="relative w-full overflow-hidden">
@@ -176,9 +206,9 @@ function TableMenuInner() {
                 <span className="absolute top-2 right-2 bg-white/95 p-1 rounded-lg shadow-xs">
                   <VegBadge isVeg={item.isVeg} />
                 </span>
-                {!item.available && (
+                {soldOut && (
                   <span className="absolute inset-0 bg-zinc-950/60 flex items-center justify-center text-white text-xs font-extrabold">
-                    Currently Unavailable
+                    {item.available ? "Sold Out" : "Currently Unavailable"}
                   </span>
                 )}
               </div>
@@ -187,9 +217,34 @@ function TableMenuInner() {
                 <div className="mt-2 font-extrabold text-base text-red-700 dark:text-red-400 tabular-nums">
                   ₹{item.price}
                 </div>
+                {item.modifierGroups && item.modifierGroups.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {item.modifierGroups
+                      .flatMap((g) =>
+                        g.kind === "PORTION"
+                          ? g.options.map((o) => `${o.name} ₹${Math.max(0, Math.round(item.price + o.priceDelta))}`)
+                          : []
+                      )
+                      .slice(0, 2)
+                      .map((label) => (
+                        <span
+                          key={label}
+                          className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-300 tabular-nums"
+                        >
+                          {label}
+                        </span>
+                      ))}
+                    {item.modifierGroups.some((g) => g.kind !== "PORTION") && (
+                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300">
+                        Customizable
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       </main>
 

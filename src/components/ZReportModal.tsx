@@ -1,22 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { CheckIcon, CloseIcon, PrinterIcon, ReceiptIcon } from "@/components/Icons";
+import { useRef, useState } from "react";
+import { AlertTriangleIcon, CheckIcon, CloseIcon, PrinterIcon, ReceiptIcon } from "@/components/Icons";
+import { calcExpectedCashInDrawer, isSameLocalDay } from "@/lib/expenses";
 import { escapeHtml, printThermalHtml } from "@/lib/print";
-import type { Bill, OrderChannel, PaymentMethod, RestaurantSettings } from "@/lib/types";
+import type { Bill, Expense, Order, OrderChannel, PaymentMethod, RestaurantSettings } from "@/lib/types";
+import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 
 interface ZReportRecord {
   id: string;
   closedAt: string;
   closedBy: string;
   totalBills: number;
+  grossSubtotal?: number;
   totalRevenue: number;
   cashSales: number;
   upiSales: number;
   cardSales: number;
+  channelTotals?: Record<OrderChannel, number>;
   totalGst: number;
   totalDiscount: number;
+  voidedBillsCount?: number;
+  voidedBillsTotal?: number;
   openingFloat: number;
+  cashPayouts?: number;
   expectedCash: number;
   countedCash: number;
   variance: number;
@@ -26,48 +33,59 @@ interface ZReportRecord {
 const Z_HISTORY_KEY = "ponnusami-pos:z-reports:v1";
 const FLOAT_KEY = "ponnusami-pos:last-float";
 
+function readInitialFloat(): string {
+  try {
+    return localStorage.getItem(FLOAT_KEY) || "1000";
+  } catch {
+    return "1000";
+  }
+}
+
+function readInitialHistory(): ZReportRecord[] {
+  try {
+    const raw = localStorage.getItem(Z_HISTORY_KEY);
+    return raw ? (JSON.parse(raw) as ZReportRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function createZReportId(): string {
+  return `z-${Date.now().toString(36)}`;
+}
+
 interface ZReportModalProps {
   open: boolean;
   bills: Bill[];
+  orders?: Order[];
+  expenses?: Expense[];
   settings: RestaurantSettings;
   staffName: string;
   onClose: () => void;
 }
 
-export function ZReportModal({ open, bills, settings, staffName, onClose }: ZReportModalProps) {
-  const [openingFloatStr, setOpeningFloatStr] = useState("1000");
+export function ZReportModal(props: ZReportModalProps) {
+  if (!props.open) return null;
+  return <ZReportModalInner {...props} />;
+}
+
+function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffName, onClose }: ZReportModalProps) {
+  const [openingFloatStr, setOpeningFloatStr] = useState(readInitialFloat);
   const [countedCashStr, setCountedCashStr] = useState("");
   const [note, setNote] = useState("");
-  const [history, setHistory] = useState<ZReportRecord[]>([]);
+  const [history, setHistory] = useState<ZReportRecord[]>(readInitialHistory);
   const [savedRecord, setSavedRecord] = useState<ZReportRecord | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setSavedRecord(null);
-    setCountedCashStr("");
-    setNote("");
-    try {
-      const savedFloat = localStorage.getItem(FLOAT_KEY);
-      if (savedFloat) setOpeningFloatStr(savedFloat);
-      const raw = localStorage.getItem(Z_HISTORY_KEY);
-      if (raw) setHistory(JSON.parse(raw) as ZReportRecord[]);
-    } catch {
-      /* ignore */
-    }
-  }, [open]);
-
-  if (!open) return null;
+  const [isSaving, setIsSaving] = useState(false);
+  const savingRef = useRef(false);
+  useEscapeKey(true, onClose);
 
   const today = new Date();
-  const todayBills = bills.filter((b) => {
-    if (b.voided) return false;
-    const d = new Date(b.paidAt);
-    return (
-      d.getFullYear() === today.getFullYear() &&
-      d.getMonth() === today.getMonth() &&
-      d.getDate() === today.getDate()
-    );
-  });
+  const todayAllBills = bills.filter((b) => isSameLocalDay(b.paidAt, today));
+  const todayBills = todayAllBills.filter((b) => !b.voided);
+  const todayVoidedBills = todayAllBills.filter((b) => b.voided);
+  const voidedBillsCount = todayVoidedBills.length;
+  const voidedBillsTotal = todayVoidedBills.reduce((s, b) => s + b.total, 0);
+  const openOrders = orders.filter((o) => o.status === "OPEN" || o.status === "BILLED");
 
   const totalBills = todayBills.length;
   const grossSubtotal = todayBills.reduce((s, b) => s + b.subtotal, 0);
@@ -96,25 +114,33 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
     channelTotals[b.channel] += b.total;
   }
 
-  const openingFloat = Math.max(0, Math.round(Number(openingFloatStr) || 0));
-  const expectedCash = openingFloat + payTotals.CASH;
+  const todayExpenses = expenses.filter((e) => !e.voided && isSameLocalDay(e.createdAt, today));
+  const drawerCalc = calcExpectedCashInDrawer(Number(openingFloatStr) || 0, payTotals.CASH, todayExpenses);
+  const openingFloat = drawerCalc.openingFloat;
+  const cashPayouts = drawerCalc.cashPayouts;
+  const expectedCash = drawerCalc.expectedCash;
   const hasCounted = countedCashStr.trim() !== "";
   const countedCash = hasCounted ? Math.max(0, Math.round(Number(countedCashStr) || 0)) : expectedCash;
   const variance = countedCash - expectedCash;
 
   function buildRecord(): ZReportRecord {
     return {
-      id: `z-${Date.now().toString(36)}`,
+      id: createZReportId(),
       closedAt: new Date().toISOString(),
       closedBy: staffName,
       totalBills,
+      grossSubtotal,
       totalRevenue,
       cashSales: payTotals.CASH,
       upiSales: payTotals.UPI,
       cardSales: payTotals.CARD,
+      channelTotals: { ...channelTotals },
       totalGst,
       totalDiscount,
+      voidedBillsCount,
+      voidedBillsTotal,
       openingFloat,
+      cashPayouts,
       expectedCash,
       countedCash,
       variance,
@@ -123,20 +149,43 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
   }
 
   function handleSaveClose() {
-    const rec = buildRecord();
-    const next = [rec, ...history].slice(0, 30);
-    setHistory(next);
-    setSavedRecord(rec);
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setIsSaving(true);
     try {
-      localStorage.setItem(FLOAT_KEY, String(openingFloat));
-      localStorage.setItem(Z_HISTORY_KEY, JSON.stringify(next));
-    } catch {
-      /* ignore */
+      const rec = buildRecord();
+      const next = [rec, ...history].slice(0, 30);
+      setHistory(next);
+      setSavedRecord(rec);
+      try {
+        localStorage.setItem(FLOAT_KEY, String(openingFloat));
+        localStorage.setItem(Z_HISTORY_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+    } finally {
+      setTimeout(() => {
+        savingRef.current = false;
+        setIsSaving(false);
+      }, 600);
     }
   }
 
   function handlePrint(rec: ZReportRecord) {
-    const dateStr = new Date(rec.closedAt).toLocaleString("en-IN");
+    const closedDate = new Date(rec.closedAt);
+    const dateStr = closedDate.toLocaleString("en-IN");
+    const printGrossSubtotal =
+      rec.grossSubtotal ?? Math.max(0, Math.round(rec.totalRevenue + rec.totalDiscount - rec.totalGst));
+    const channelSectionHtml = rec.channelTotals
+      ? `
+      <div class="divider"></div>
+      <div class="bold" style="margin-bottom:2px;">CHANNEL SPLIT</div>
+      <div class="row"><span>Dine-in</span><span>Rs.${rec.channelTotals.DINE_IN}</span></div>
+      <div class="row"><span>Takeaway</span><span>Rs.${rec.channelTotals.TAKEAWAY}</span></div>
+      <div class="row"><span>Swiggy</span><span>Rs.${rec.channelTotals.SWIGGY}</span></div>
+      <div class="row"><span>Zomato</span><span>Rs.${rec.channelTotals.ZOMATO}</span></div>
+      `
+      : "";
     const varianceStr =
       rec.variance === 0
         ? "EXACT MATCH (Rs.0)"
@@ -152,25 +201,22 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
       <div class="center sub">Closed By: ${escapeHtml(rec.closedBy)}</div>
       <div class="divider"></div>
       <div class="row"><span>Total Bills</span><span>${rec.totalBills}</span></div>
-      <div class="row"><span>Gross Subtotal</span><span>Rs.${grossSubtotal}</span></div>
+      <div class="row"><span>Gross Subtotal</span><span>Rs.${printGrossSubtotal}</span></div>
       <div class="row"><span>Discounts</span><span>-Rs.${rec.totalDiscount}</span></div>
       <div class="row"><span>GST (CGST+SGST)</span><span>Rs.${rec.totalGst.toFixed(2)}</span></div>
+      ${(rec.voidedBillsCount ?? 0) > 0 ? `<div class="row"><span>Voided Bills (${rec.voidedBillsCount})</span><span>Rs.${rec.voidedBillsTotal ?? 0}</span></div>` : ""}
       <div class="row total"><span>NET SALES</span><span>Rs.${rec.totalRevenue}</span></div>
       <div class="divider"></div>
       <div class="bold" style="margin-bottom:2px;">PAYMENT SPLIT</div>
       <div class="row"><span>Cash Sales</span><span>Rs.${rec.cashSales}</span></div>
       <div class="row"><span>UPI Sales</span><span>Rs.${rec.upiSales}</span></div>
       <div class="row"><span>Card Sales</span><span>Rs.${rec.cardSales}</span></div>
-      <div class="divider"></div>
-      <div class="bold" style="margin-bottom:2px;">CHANNEL SPLIT</div>
-      <div class="row"><span>Dine-in</span><span>Rs.${channelTotals.DINE_IN}</span></div>
-      <div class="row"><span>Takeaway</span><span>Rs.${channelTotals.TAKEAWAY}</span></div>
-      <div class="row"><span>Swiggy</span><span>Rs.${channelTotals.SWIGGY}</span></div>
-      <div class="row"><span>Zomato</span><span>Rs.${channelTotals.ZOMATO}</span></div>
+      ${channelSectionHtml}
       <div class="divider"></div>
       <div class="bold" style="margin-bottom:2px;">CASH DRAWER</div>
       <div class="row"><span>Opening Float</span><span>Rs.${rec.openingFloat}</span></div>
       <div class="row"><span>+ Cash Sales</span><span>Rs.${rec.cashSales}</span></div>
+      ${(rec.cashPayouts ?? 0) > 0 ? `<div class="row"><span>- Cash Payouts (Expenses)</span><span>-Rs.${rec.cashPayouts}</span></div>` : ""}
       <div class="row bold"><span>Expected Cash</span><span>Rs.${rec.expectedCash}</span></div>
       <div class="row bold"><span>Counted Cash</span><span>Rs.${rec.countedCash}</span></div>
       <div class="row bold"><span>Variance</span><span>${escapeHtml(varianceStr)}</span></div>
@@ -179,20 +225,24 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
       <div class="sub" style="margin-top:14px;">Cashier Sign: ______________</div>
       <div class="sub" style="margin-top:12px;">Owner Sign:   ______________</div>
       `,
-      `Z-Report ${today.toLocaleDateString("en-IN")}`
+      `Z-Report ${closedDate.toLocaleDateString("en-IN")}`
     );
   }
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in"
+      className={OVERLAY_CLASS}
       role="dialog"
       aria-modal="true"
       aria-labelledby="z-report-title"
+      onClick={onClose}
     >
-      <div className="w-full max-w-xl bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in">
+      <div
+        className="w-full max-w-xl bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Clean Solid Header */}
-        <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between gap-3">
+        <div className="px-6 py-4 bg-zinc-900 dark:bg-[#0f1115] dark:border-b dark:border-white/10 text-white flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-red-600 flex items-center justify-center shrink-0">
               <ReceiptIcon size={20} />
@@ -217,6 +267,29 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
         </div>
 
         <div className="p-5 max-h-[72vh] overflow-y-auto space-y-4">
+          {openOrders.length > 0 && (
+            <div className="p-3 rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-start gap-2">
+              <AlertTriangleIcon size={16} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span>
+                {openOrders.length} active order{openOrders.length > 1 ? "s are" : " is"} still open/unsettled (
+                {openOrders
+                  .slice(0, 4)
+                  .map((o) => (o.tableName ? `Table ${o.tableName}` : `${o.channel} #${o.orderNumber}`))
+                  .join(", ")}
+                {openOrders.length > 4 ? ` +${openOrders.length - 4} more` : ""}). Settle them before final Day-End Close.
+              </span>
+            </div>
+          )}
+
+          {voidedBillsCount > 0 && (
+            <div className="px-3.5 py-2.5 rounded-2xl bg-red-50/90 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 text-red-800 dark:text-red-300 text-xs font-bold flex items-center justify-between gap-2 tabular-nums">
+              <span>Voided Bills Today (Excluded from Net Sales)</span>
+              <span>
+                {voidedBillsCount} bill{voidedBillsCount > 1 ? "s" : ""} · ₹{voidedBillsTotal.toLocaleString("en-IN")}
+              </span>
+            </div>
+          )}
+
           {/* Today's Sales Summary */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="p-3 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10">
@@ -295,11 +368,17 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-200/80 dark:border-white/10 text-sm">
-              <div className="text-zinc-600 dark:text-zinc-400 font-semibold tabular-nums">
-                Expected in Drawer:{" "}
-                <span className="font-black text-zinc-900 dark:text-zinc-50">
-                  ₹{expectedCash.toLocaleString("en-IN")}
-                </span>
+              <div className="space-y-0.5">
+                <div className="text-zinc-600 dark:text-zinc-400 font-semibold tabular-nums">
+                  Expected in Drawer:{" "}
+                  <span className="font-black text-zinc-900 dark:text-zinc-50">
+                    ₹{expectedCash.toLocaleString("en-IN")}
+                  </span>
+                </div>
+                <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  Float ₹{openingFloat.toLocaleString("en-IN")} + Cash Sales ₹{payTotals.CASH.toLocaleString("en-IN")}
+                  {cashPayouts > 0 ? ` − Cash Payouts ₹${cashPayouts.toLocaleString("en-IN")}` : ""}
+                </div>
               </div>
               <span
                 className={`px-3 py-1 rounded-full text-xs font-extrabold tabular-nums ${
@@ -364,6 +443,15 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
                       >
                         {rec.variance === 0 ? "OK" : rec.variance > 0 ? `+₹${rec.variance}` : `-₹${Math.abs(rec.variance)}`}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => handlePrint(rec)}
+                        className="p-1.5 rounded-lg bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 hover:bg-zinc-100 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 transition-colors"
+                        title="Reprint this Z-Report"
+                        aria-label="Reprint Z-Report"
+                      >
+                        <PrinterIcon size={13} />
+                      </button>
                     </div>
                   </div>
                 ))}
@@ -385,11 +473,12 @@ export function ZReportModal({ open, bills, settings, staffName, onClose }: ZRep
 
           <button
             type="button"
+            disabled={isSaving}
             onClick={handleSaveClose}
-            className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 shadow-xs transition-all"
+            className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 shadow-xs transition-all"
           >
             <CheckIcon size={15} />
-            <span>Save Day-End Close</span>
+            <span>{isSaving ? "Saving..." : "Save Day-End Close"}</span>
           </button>
         </div>
       </div>

@@ -2,16 +2,45 @@
 
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { CheckIcon, CloseIcon, PlusIcon, QrCodeIcon, ShieldUserIcon, StoreIcon } from "@/components/Icons";
+import { CheckIcon, ChefHatIcon, CloseIcon, PlusIcon, QrCodeIcon, ShieldUserIcon, StoreIcon } from "@/components/Icons";
+import {
+  getKitchenStations,
+  resolveCategoryStationId,
+  STATION_COLOR_PRESETS,
+} from "@/lib/stations";
 import { useStore } from "@/lib/store";
-import { ROLE_LABEL, type Role, type Staff } from "@/lib/types";
+import { ROLE_LABEL, type KitchenStation, type Role, type Staff } from "@/lib/types";
+import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 import { buildUpiPaymentUri, generateUpiQrSvg, isValidUpiId } from "@/lib/upi";
 
 const ROLES: Role[] = ["ADMIN", "MANAGER", "CASHIER", "WAITER", "KITCHEN"];
 
 export default function AdminStaffAndSettingsPage() {
-  const { staff, settings, addStaff, updateStaff, updateSettings } = useStore();
-  const [tab, setTab] = useState<"STAFF" | "SETTINGS">("STAFF");
+  const {
+    staff,
+    settings,
+    categories,
+    addStaff,
+    updateStaff,
+    updateSettings,
+    addKitchenStation,
+    updateKitchenStation,
+    deleteKitchenStation,
+    updateCategoryStation,
+  } = useStore();
+  const [tab, setTab] = useState<"STAFF" | "SETTINGS" | "KITCHEN">("STAFF");
+
+  // Kitchen Stations state
+  const [newStationName, setNewStationName] = useState("");
+  const [newStationColor, setNewStationColor] = useState<string>(STATION_COLOR_PRESETS[1]);
+  const [stationError, setStationError] = useState("");
+  const [editingStation, setEditingStation] = useState<KitchenStation | null>(null);
+  const [editStationName, setEditStationName] = useState("");
+  const [editStationColor, setEditStationColor] = useState<string>(STATION_COLOR_PRESETS[0]);
+  const [editStationError, setEditStationError] = useState("");
+  useEscapeKey(editingStation !== null, () => setEditingStation(null));
+  const kitchenStations = getKitchenStations(settings);
+  const multiStationEnabled = Boolean(settings.multiStationKotEnabled);
 
   // Add Staff form
   const [name, setName] = useState("");
@@ -22,6 +51,7 @@ export default function AdminStaffAndSettingsPage() {
 
   // Edit Staff modal
   const [editing, setEditing] = useState<Staff | null>(null);
+  useEscapeKey(editing !== null, () => setEditing(null));
   const [editName, setEditName] = useState("");
   const [editRole, setEditRole] = useState<Role>("WAITER");
   const [editPin, setEditPin] = useState("");
@@ -43,25 +73,31 @@ export default function AdminStaffAndSettingsPage() {
 
   // Keep form fields synced when settings hydrate from localStorage / Supabase Realtime
   useEffect(() => {
-    setRestName(settings.name);
-    setAddress(settings.address);
-    setPhone(settings.phone);
-    setGstin(settings.gstin);
-    setFssai(settings.fssai);
-    setGstPercent(String(settings.gstPercent));
-    setUpiId(settings.upiId ?? "");
-    setUpiPayeeName(settings.upiPayeeName ?? "");
-    setUpiLockAmount(Boolean(settings.upiLockAmount));
+    const id = setTimeout(() => {
+      setRestName(settings.name);
+      setAddress(settings.address);
+      setPhone(settings.phone);
+      setGstin(settings.gstin);
+      setFssai(settings.fssai);
+      setGstPercent(String(settings.gstPercent));
+      setUpiId(settings.upiId ?? "");
+      setUpiPayeeName(settings.upiPayeeName ?? "");
+      setUpiLockAmount(Boolean(settings.upiLockAmount));
+    }, 0);
+    return () => clearTimeout(id);
   }, [settings]);
 
-  // Allow deep-linking directly to the Restaurant Bill Settings tab (?tab=settings)
+  // Allow deep-linking directly to the Restaurant Bill Settings or Kitchen Stations tab
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get("tab") === "settings") {
-        setTab("SETTINGS");
-      }
-    }
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const t = params.get("tab");
+    if (t !== "settings" && t !== "kitchen") return;
+    const id = setTimeout(() => {
+      if (t === "settings") setTab("SETTINGS");
+      if (t === "kitchen") setTab("KITCHEN");
+    }, 0);
+    return () => clearTimeout(id);
   }, []);
 
   const sampleBillTotal = Math.round(160 * (1 + (Number(gstPercent) || 0) / 100));
@@ -69,8 +105,13 @@ export default function AdminStaffAndSettingsPage() {
   useEffect(() => {
     let cancelled = false;
     if (!isValidUpiId(upiId)) {
-      setPreviewQrSvg("");
-      return;
+      const id = setTimeout(() => {
+        if (!cancelled) setPreviewQrSvg("");
+      }, 0);
+      return () => {
+        cancelled = true;
+        clearTimeout(id);
+      };
     }
     const uri = buildUpiPaymentUri({
       upiId,
@@ -162,12 +203,12 @@ export default function AdminStaffAndSettingsPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 mb-5">
+      <div className="flex flex-wrap gap-2 mb-5">
         <button
           type="button"
           onClick={() => setTab("STAFF")}
-          className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
-            tab === "STAFF" ? "bg-zinc-900 text-white shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
+          className={`px-4 py-2 min-h-11 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
+            tab === "STAFF" ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
           }`}
         >
           <ShieldUserIcon size={16} />
@@ -176,12 +217,31 @@ export default function AdminStaffAndSettingsPage() {
         <button
           type="button"
           onClick={() => setTab("SETTINGS")}
-          className={`px-4 py-2 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
-            tab === "SETTINGS" ? "bg-zinc-900 text-white shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
+          className={`px-4 py-2 min-h-11 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
+            tab === "SETTINGS" ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
           }`}
         >
           <StoreIcon size={16} />
           <span>Restaurant Bill Details</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("KITCHEN")}
+          className={`px-4 py-2 min-h-11 rounded-xl text-sm font-bold flex items-center gap-1.5 ${
+            tab === "KITCHEN" ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
+          }`}
+        >
+          <ChefHatIcon size={16} />
+          <span>Kitchen Stations</span>
+          <span
+            className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-full ${
+              multiStationEnabled
+                ? "bg-emerald-600 text-white"
+                : "bg-zinc-200 dark:bg-white/15 text-zinc-700 dark:text-zinc-200"
+            }`}
+          >
+            {multiStationEnabled ? "Multi" : "Single"}
+          </span>
         </button>
       </div>
 
@@ -261,7 +321,7 @@ export default function AdminStaffAndSettingsPage() {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2 pt-2 border-t border-zinc-100">
+                  <div className="flex items-center gap-2 pt-2 border-t border-zinc-100 dark:border-white/10">
                     <button
                       type="button"
                       onClick={() => openEdit(s)}
@@ -275,7 +335,7 @@ export default function AdminStaffAndSettingsPage() {
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold ml-auto ${
                         s.active
                           ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200"
-                          : "bg-zinc-200 dark:bg-white/15 text-zinc-700 dark:text-zinc-200 hover:bg-slate-300"
+                          : "bg-zinc-200 dark:bg-white/15 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-300 dark:hover:bg-white/25"
                       }`}
                     >
                       {s.active ? "Active" : "Inactive"}
@@ -480,10 +540,335 @@ export default function AdminStaffAndSettingsPage() {
         </div>
       )}
 
+      {/* TAB 3: KITCHEN STATIONS & KDS ROUTING */}
+      {tab === "KITCHEN" && (
+        <div className="space-y-5">
+          {/* Kitchen Mode Switcher */}
+          <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs space-y-4">
+            <div>
+              <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50">
+                Kitchen KOT Routing Mode
+              </h2>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                Choose whether all dishes go to one kitchen screen or split automatically by preparation counter.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => updateSettings({ multiStationKotEnabled: false })}
+                className={`text-left p-4 rounded-2xl border-2 transition min-h-12 ${
+                  !multiStationEnabled
+                    ? "border-red-700 bg-red-50/70 dark:bg-red-500/10"
+                    : "border-zinc-200 dark:border-white/10 hover:border-zinc-300 dark:hover:border-white/20"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-extrabold text-sm text-zinc-900 dark:text-zinc-50">
+                    Single Kitchen Mode
+                  </span>
+                  {!multiStationEnabled && (
+                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-red-700 text-white">
+                      ACTIVE
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Best for restaurants with 1 kitchen. Every dish on a table goes onto 1 unified KOT screen.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateSettings({
+                    multiStationKotEnabled: true,
+                    kitchenStations: kitchenStations,
+                  })
+                }
+                className={`text-left p-4 rounded-2xl border-2 transition min-h-12 ${
+                  multiStationEnabled
+                    ? "border-emerald-600 bg-emerald-50/70 dark:bg-emerald-500/10"
+                    : "border-zinc-200 dark:border-white/10 hover:border-zinc-300 dark:hover:border-white/20"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <span className="font-extrabold text-sm text-zinc-900 dark:text-zinc-50">
+                    Multi-Station Kitchen Routing
+                  </span>
+                  {multiStationEnabled && (
+                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-emerald-600 text-white">
+                      ACTIVE
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-600 dark:text-zinc-400">
+                  Auto-splits orders by counter (e.g. Tiffin &amp; Dosa, Main Kitchen, Beverages, Desserts) so each cook sees only their dishes.
+                </p>
+              </button>
+            </div>
+          </section>
+
+          {multiStationEnabled && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Station Manager */}
+              <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs space-y-4">
+                <div>
+                  <h3 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50">
+                    Kitchen Stations ({kitchenStations.length})
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Add counters like Biryani Counter, Tandoor / Grill, or Parcel Packing.
+                  </p>
+                </div>
+
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const res = addKitchenStation(newStationName, newStationColor);
+                    if (!res.ok) {
+                      setStationError(res.error ?? "Could not add station.");
+                      return;
+                    }
+                    setNewStationName("");
+                    setStationError("");
+                  }}
+                  className="space-y-2.5"
+                >
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newStationName}
+                      onChange={(e) => setNewStationName(e.target.value)}
+                      placeholder="New station (e.g. Biryani Counter)"
+                      className="flex-1 px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-transparent"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2.5 min-h-11 rounded-xl bg-red-700 hover:bg-red-800 text-white text-sm font-bold flex items-center gap-1.5"
+                    >
+                      <PlusIcon size={15} />
+                      <span>Add</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400">Badge Color:</span>
+                    {STATION_COLOR_PRESETS.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNewStationColor(c)}
+                        aria-label={`Select color ${c}`}
+                        className={`w-6 h-6 rounded-full border-2 transition ${
+                          newStationColor === c
+                            ? "border-zinc-900 dark:border-white scale-110"
+                            : "border-transparent"
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                  {stationError && <p className="text-xs font-semibold text-red-600">{stationError}</p>}
+                </form>
+
+                <div className="divide-y divide-zinc-100 dark:divide-white/10">
+                  {kitchenStations.map((st) => (
+                    <div key={st.id} className="py-3 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span
+                          className="w-3.5 h-3.5 rounded-full shrink-0"
+                          style={{ backgroundColor: st.color }}
+                        />
+                        <span className="font-bold text-sm text-zinc-900 dark:text-zinc-50 truncate">
+                          {st.name}
+                        </span>
+                        {st.builtIn && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-zinc-100 dark:bg-white/10 text-zinc-600 dark:text-zinc-300 shrink-0">
+                            Default Fallback
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingStation(st);
+                            setEditStationName(st.name);
+                            setEditStationColor(st.color);
+                            setEditStationError("");
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-700 dark:text-zinc-200"
+                        >
+                          Edit
+                        </button>
+                        {!st.builtIn && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = deleteKitchenStation(st.id);
+                              if (!res.ok) setStationError(res.error ?? "Could not delete station.");
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 text-xs font-bold text-red-700 dark:text-red-300"
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              {/* Category to Station Mapping */}
+              <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs space-y-4">
+                <div>
+                  <h3 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50">
+                    Category Routing
+                  </h3>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Choose the default kitchen station for each menu category. Changes apply immediately.
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  {categories.map((cat) => {
+                    const currentStationId = resolveCategoryStationId(cat, kitchenStations);
+                    const currentStation = kitchenStations.find((s) => s.id === currentStationId);
+                    return (
+                      <div
+                        key={cat.id}
+                        className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-50 dark:bg-[#22252d] border border-zinc-200/70 dark:border-white/10"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: currentStation?.color ?? "#B91C1C" }}
+                          />
+                          <span className="font-bold text-sm text-zinc-900 dark:text-zinc-50 truncate">
+                            {cat.name}
+                          </span>
+                        </div>
+                        <select
+                          value={currentStationId}
+                          onChange={(e) => updateCategoryStation(cat.id, e.target.value)}
+                          className="px-3 py-2 min-h-10 rounded-xl border border-zinc-300 dark:border-white/15 text-xs font-bold bg-white dark:bg-[#181a20] text-zinc-800 dark:text-zinc-100"
+                        >
+                          {kitchenStations.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 bg-zinc-50 dark:bg-white/5 rounded-xl p-3 border border-zinc-200/70 dark:border-white/10">
+                  Tip: Need to send one specific dish (like Chicken Biryani) to a separate counter? Open{" "}
+                  <span className="font-bold text-zinc-700 dark:text-zinc-200">Admin → Menu → Edit Dish</span> to set a dish-level station override.
+                </p>
+              </section>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Edit Kitchen Station Modal */}
+      {editingStation && (
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Kitchen Station"
+          onClick={() => setEditingStation(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const res = updateKitchenStation(editingStation.id, {
+                name: editStationName,
+                color: editStationColor,
+              });
+              if (!res.ok) {
+                setEditStationError(res.error ?? "Could not update station.");
+                return;
+              }
+              setEditingStation(null);
+            }}
+            className="w-full max-w-sm bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-3xl p-6 shadow-2xl space-y-3 pos-modal-in"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Edit Kitchen Station</h3>
+              <button
+                type="button"
+                onClick={() => setEditingStation(null)}
+                className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400"
+                aria-label="Close"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Station Name</label>
+              <input
+                type="text"
+                value={editStationName}
+                onChange={(e) => setEditStationName(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-transparent"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1.5">Badge Color</label>
+              <div className="flex flex-wrap gap-2">
+                {STATION_COLOR_PRESETS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setEditStationColor(c)}
+                    className={`w-7 h-7 rounded-full border-2 transition ${
+                      editStationColor === c
+                        ? "border-zinc-900 dark:border-white scale-110"
+                        : "border-transparent"
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+            {editStationError && <p className="text-xs font-semibold text-red-600">{editStationError}</p>}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingStation(null)}
+                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-sm font-bold text-zinc-700 dark:text-zinc-200"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-xl bg-red-700 text-white text-sm font-bold">
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {/* Edit Staff Modal */}
       {editing && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={saveEdit} className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-3">
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Staff"
+          onClick={() => setEditing(null)}
+        >
+          <form
+            onSubmit={saveEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-3xl p-6 shadow-2xl space-y-3 pos-modal-in"
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Edit Staff</h3>
               <button

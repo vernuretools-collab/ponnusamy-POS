@@ -1,3 +1,4 @@
+import { formatModifierSummary } from "./modifiers";
 import type { Bill, RestaurantSettings } from "./types";
 
 /**
@@ -34,7 +35,10 @@ export function buildWhatsAppBillText(bill: Bill, settings: RestaurantSettings):
     `*Bill #${bill.billNumber}* | ${source}`,
     `Date: ${dateStr}`,
     "------------------------------",
-    ...bill.items.map((item) => `- ${item.name} x${item.qty} = Rs.${item.price * item.qty}`),
+    ...bill.items.map((item) => {
+      const modText = formatModifierSummary(item.modifiers);
+      return `- ${item.name}${modText ? ` (${modText})` : ""} x${item.qty} = Rs.${item.price * item.qty}`;
+    }),
     "------------------------------",
     `Subtotal: Rs.${bill.subtotal}`,
     bill.discountAmount > 0 ? `Discount (${bill.discountPercent}%): -Rs.${bill.discountAmount}` : "",

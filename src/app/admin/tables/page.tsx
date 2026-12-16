@@ -3,8 +3,10 @@
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { UsersIcon } from "@/components/Icons";
+import { Modal, modalBtnPrimary, modalBtnSecondary, modalInput } from "@/components/Modal";
 import { useStore } from "@/lib/store";
-import type { DiningTable } from "@/lib/types";
+import type { DiningTable, Zone } from "@/lib/types";
+import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 
 const ZONE_COLORS = ["#2563EB", "#EA580C", "#16A34A", "#7C3AED", "#DB2777", "#0D9488", "#CA8A04", "#334155"];
 
@@ -43,6 +45,33 @@ export default function AdminTablesPage() {
 
   const [blockingTable, setBlockingTable] = useState<DiningTable | null>(null);
   const [blockReason, setBlockReason] = useState("");
+
+  const [renamingZone, setRenamingZone] = useState<Zone | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameError, setRenameError] = useState("");
+
+  useEscapeKey(editingTable !== null, () => setEditingTable(null));
+  useEscapeKey(blockingTable !== null, () => setBlockingTable(null));
+
+  function saveRename(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!renamingZone) return;
+    const next = renameDraft.trim();
+    if (!next) {
+      setRenameError("Zone name cannot be empty.");
+      return;
+    }
+    if (next.length > 30) {
+      setRenameError("Keep the name under 30 characters.");
+      return;
+    }
+    if (zones.some((z) => z.id !== renamingZone.id && z.name.toLowerCase() === next.toLowerCase())) {
+      setRenameError("Another zone already uses this name.");
+      return;
+    }
+    updateZone(renamingZone.id, { name: next });
+    setRenamingZone(null);
+  }
 
   const zoneById = Object.fromEntries(zones.map((z) => [z.id, z]));
   const visibleTables = filterZone === "ALL" ? tables : tables.filter((t) => t.zoneId === filterZone);
@@ -121,10 +150,11 @@ export default function AdminTablesPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    const next = prompt("Rename zone:", z.name);
-                    if (next && next.trim()) updateZone(z.id, { name: next.trim() });
+                    setRenamingZone(z);
+                    setRenameDraft(z.name);
+                    setRenameError("");
                   }}
-                  className="text-xs text-blue-700 hover:underline font-semibold ml-1"
+                  className="text-xs text-blue-700 dark:text-blue-400 hover:underline font-semibold ml-1"
                 >
                   Rename
                 </button>
@@ -136,7 +166,7 @@ export default function AdminTablesPage() {
                       if (!res.ok) setZoneError(res.error ?? "Cannot delete zone.");
                       else setZoneError("");
                     }}
-                    className="text-xs text-red-600 hover:underline font-semibold"
+                    className="text-xs text-red-600 dark:text-red-400 hover:underline font-semibold"
                   >
                     Delete
                   </button>
@@ -161,7 +191,7 @@ export default function AdminTablesPage() {
                 type="button"
                 onClick={() => setZoneColor(c)}
                 className={`w-6 h-6 rounded-full border-2 ${
-                  zoneColor === c ? "border-slate-900 scale-110" : "border-transparent"
+                  zoneColor === c ? "border-zinc-900 dark:border-white scale-110" : "border-transparent"
                 }`}
                 style={{ backgroundColor: c }}
                 aria-label={`Color ${c}`}
@@ -211,7 +241,7 @@ export default function AdminTablesPage() {
           </select>
           <button
             type="submit"
-            className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white text-sm font-bold"
+            className="px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white text-white dark:text-zinc-900 text-sm font-bold transition-colors"
           >
             + Add Table
           </button>
@@ -338,8 +368,18 @@ export default function AdminTablesPage() {
 
       {/* Edit Table Modal */}
       {editingTable && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <form onSubmit={saveEdit} className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-3">
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Edit Table ${editingTable.name}`}
+          onClick={() => setEditingTable(null)}
+        >
+          <form
+            onSubmit={saveEdit}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-3xl p-6 shadow-2xl space-y-3 pos-modal-in"
+          >
             <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Edit Table {editingTable.name}</h3>
             <div>
               <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Table Name</label>
@@ -394,8 +434,17 @@ export default function AdminTablesPage() {
 
       {/* Block Table Modal */}
       {blockingTable && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/45 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-2xl p-6 shadow-2xl space-y-3">
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Block Table ${blockingTable.name}`}
+          onClick={() => setBlockingTable(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-3xl p-6 shadow-2xl space-y-3 pos-modal-in"
+          >
             <h3 className="text-lg font-extrabold text-zinc-900 dark:text-zinc-50">Block Table {blockingTable.name}</h3>
             <p className="text-xs text-zinc-500 dark:text-zinc-400">Blocked tables cannot receive new orders until unblocked.</p>
             <input
@@ -427,6 +476,43 @@ export default function AdminTablesPage() {
           </div>
         </div>
       )}
+      <Modal
+        open={renamingZone !== null}
+        title="Rename Zone"
+        description={renamingZone ? `Currently "${renamingZone.name}"` : undefined}
+        onClose={() => setRenamingZone(null)}
+        size="sm"
+        footer={
+          <>
+            <button type="button" onClick={() => setRenamingZone(null)} className={modalBtnSecondary}>
+              Cancel
+            </button>
+            <button type="button" onClick={() => saveRename()} className={modalBtnPrimary}>
+              Save
+            </button>
+          </>
+        }
+      >
+        <form onSubmit={saveRename}>
+          <label htmlFor="rename-zone-input" className="block text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2">
+            Zone name
+          </label>
+          <input
+            id="rename-zone-input"
+            type="text"
+            autoFocus
+            maxLength={30}
+            value={renameDraft}
+            onChange={(e) => {
+              setRenameDraft(e.target.value);
+              setRenameError("");
+            }}
+            placeholder="e.g. Family Hall"
+            className={modalInput}
+          />
+          {renameError && <p className="mt-2 text-xs font-semibold text-red-600 dark:text-red-400">{renameError}</p>}
+        </form>
+      </Modal>
     </AppShell>
   );
 }

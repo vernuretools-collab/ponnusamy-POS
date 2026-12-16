@@ -9,11 +9,13 @@ import {
   BookOpenIcon,
   BoxesIcon,
   ChefHatIcon,
+  ChevronDownIcon,
   CloudIcon,
   CloudOffIcon,
   LockIcon,
   LogOutIcon,
   MoonIcon,
+  ReceiptIcon,
   SettingsIcon,
   ShieldUserIcon,
   SunIcon,
@@ -28,19 +30,50 @@ import { ROLE_LABEL } from "@/lib/types";
 interface NavItem {
   href: string;
   label: string;
+  description?: string;
   Icon: ComponentType<{ size?: number; className?: string }>;
   perm: Permission;
+  group: "primary" | "manage";
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { href: "/tables", label: "Tables", Icon: TableIcon, perm: "TAKE_ORDER" },
-  { href: "/online", label: "Online", Icon: TruckIcon, perm: "ONLINE_ORDER" },
-  { href: "/kitchen", label: "Kitchen KOT", Icon: ChefHatIcon, perm: "VIEW_KOT" },
-  { href: "/admin/inventory", label: "Inventory", Icon: BoxesIcon, perm: "INVENTORY" },
-  { href: "/admin/menu", label: "Menu", Icon: BookOpenIcon, perm: "MANAGE_MENU" },
-  { href: "/admin/tables", label: "Zones", Icon: SettingsIcon, perm: "MANAGE_TABLES" },
-  { href: "/admin/reports", label: "Reports", Icon: BarChartIcon, perm: "REPORTS" },
-  { href: "/admin/staff", label: "Staff & Bill", Icon: ShieldUserIcon, perm: "MANAGE_STAFF" },
+  { href: "/tables", label: "Tables", Icon: TableIcon, perm: "TAKE_ORDER", group: "primary" },
+  { href: "/online", label: "Online", Icon: TruckIcon, perm: "ONLINE_ORDER", group: "primary" },
+  { href: "/kitchen", label: "Kitchen", Icon: ChefHatIcon, perm: "VIEW_KOT", group: "primary" },
+  { href: "/expenses", label: "Expenses", Icon: ReceiptIcon, perm: "EXPENSES", group: "primary" },
+  { href: "/admin/inventory", label: "Inventory", Icon: BoxesIcon, perm: "INVENTORY", group: "primary" },
+  {
+    href: "/admin/menu",
+    label: "Menu",
+    description: "Dishes, prices & recipes",
+    Icon: BookOpenIcon,
+    perm: "MANAGE_MENU",
+    group: "manage",
+  },
+  {
+    href: "/admin/tables",
+    label: "Zones & Tables",
+    description: "Floor sections & seating",
+    Icon: SettingsIcon,
+    perm: "MANAGE_TABLES",
+    group: "manage",
+  },
+  {
+    href: "/admin/reports",
+    label: "Reports",
+    description: "Sales, GST & Z-Reports",
+    Icon: BarChartIcon,
+    perm: "REPORTS",
+    group: "manage",
+  },
+  {
+    href: "/admin/staff",
+    label: "Staff & Bill",
+    description: "PINs, roles & tax settings",
+    Icon: ShieldUserIcon,
+    perm: "MANAGE_STAFF",
+    group: "manage",
+  },
 ];
 
 export function AppShell({
@@ -55,6 +88,8 @@ export function AppShell({
   const pathname = usePathname();
   const [darkMode, setDarkMode] = useState(false);
   const [showLowStockPopup, setShowLowStockPopup] = useState(false);
+  const [manageMenuOpen, setManageMenuOpen] = useState(false);
+  const manageMenuRef = useRef<HTMLDivElement | null>(null);
   const prevStockMapRef = useRef<Map<string, number> | null>(null);
 
   const canManageInventory = can(currentStaff?.role, "INVENTORY");
@@ -76,7 +111,8 @@ export function AppShell({
         !sessionStorage.getItem("ponnusami-pos:low-stock-seen")
       ) {
         sessionStorage.setItem("ponnusami-pos:low-stock-seen", "1");
-        setShowLowStockPopup(true);
+        const id = setTimeout(() => setShowLowStockPopup(true), 0);
+        return () => clearTimeout(id);
       }
       return;
     }
@@ -89,15 +125,17 @@ export function AppShell({
 
     prevStockMapRef.current = currentMap;
     if (droppedIntoOrWithinLow) {
-      setShowLowStockPopup(true);
+      const id = setTimeout(() => setShowLowStockPopup(true), 0);
+      return () => clearTimeout(id);
     }
   }, [inventory, ready, canManageInventory, pathname, lowStockItems.length]);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("ponnusami_theme");
     const isDark = saved === "dark";
-    setDarkMode(isDark);
     document.documentElement.classList.toggle("dark", isDark);
+    const id = setTimeout(() => setDarkMode(isDark), 0);
+    return () => clearTimeout(id);
   }, []);
 
   function toggleTheme() {
@@ -106,6 +144,24 @@ export function AppShell({
     document.documentElement.classList.toggle("dark", next);
     window.localStorage.setItem("ponnusami_theme", next ? "dark" : "light");
   }
+
+  useEffect(() => {
+    if (!manageMenuOpen) return;
+    function handleOutsideClick(e: MouseEvent) {
+      if (manageMenuRef.current && !manageMenuRef.current.contains(e.target as Node)) {
+        setManageMenuOpen(false);
+      }
+    }
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setManageMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [manageMenuOpen]);
 
   useEffect(() => {
     if (ready && !currentStaff) {
@@ -125,18 +181,21 @@ export function AppShell({
   }
 
   const allowedNav = NAV_ITEMS.filter((item) => can(currentStaff.role, item.perm));
+  const primaryNav = allowedNav.filter((item) => item.group === "primary");
+  const manageNav = allowedNav.filter((item) => item.group === "manage");
+  const activeManageItem = manageNav.find((item) => pathname === item.href);
   const hasAccess = !requiredPerm || can(currentStaff.role, requiredPerm);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#f6f5f1] dark:bg-[#0f1115] pb-24 md:pb-6 transition-colors duration-200">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-white/90 dark:bg-[#14161b]/90 backdrop-blur-md border-b border-zinc-200/80 dark:border-white/10">
-        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between gap-3">
-          <Link href={allowedNav[0]?.href ?? "/tables"} className="flex items-center gap-3 min-w-0 group">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+          <Link href={allowedNav[0]?.href ?? "/tables"} className="flex items-center gap-3 min-w-0 lg:shrink-0 group">
             <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-red-600 to-red-800 flex items-center justify-center font-extrabold text-lg text-amber-100 shadow-sm shadow-red-900/20 shrink-0 group-hover:scale-[1.03] transition-transform">
               P
             </div>
-            <div className="truncate">
+            <div className="min-w-0">
               <div className="font-extrabold text-[15px] tracking-tight text-zinc-900 dark:text-zinc-50 leading-tight truncate">
                 {settings.name}
               </div>
@@ -150,8 +209,11 @@ export function AppShell({
           </Link>
 
           {/* Desktop / Tablet Nav */}
-          <nav className="hidden md:flex items-center gap-1 bg-zinc-100/90 dark:bg-white/5 p-1 rounded-2xl border border-zinc-200/70 dark:border-white/10 overflow-x-auto no-scrollbar">
-            {allowedNav.map((item) => {
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-1 bg-zinc-100/90 dark:bg-white/5 p-1 rounded-2xl border border-zinc-200/70 dark:border-white/10"
+          >
+            {primaryNav.map((item) => {
               const active = pathname === item.href;
               const Icon = item.Icon;
               return (
@@ -174,6 +236,98 @@ export function AppShell({
                 </Link>
               );
             })}
+
+            {manageNav.length === 1 && (() => {
+              const item = manageNav[0];
+              const active = pathname === item.href;
+              const Icon = item.Icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`px-3 py-1.5 rounded-xl text-[13px] font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                    active
+                      ? "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs ring-1 ring-zinc-900/5 dark:ring-white/10"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5"
+                  }`}
+                >
+                  <Icon size={15} className={active ? "text-red-600 dark:text-red-400" : "text-zinc-500 dark:text-zinc-400"} />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })()}
+
+            {manageNav.length > 1 && (
+              <div ref={manageMenuRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setManageMenuOpen((prev) => !prev)}
+                  aria-expanded={manageMenuOpen}
+                  aria-haspopup="menu"
+                  className={`px-3 py-1.5 rounded-xl text-[13px] font-semibold transition-all flex items-center gap-1.5 whitespace-nowrap ${
+                    activeManageItem || manageMenuOpen
+                      ? "bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-xs ring-1 ring-zinc-900/5 dark:ring-white/10"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/5"
+                  }`}
+                >
+                  <SettingsIcon
+                    size={15}
+                    className={activeManageItem ? "text-red-600 dark:text-red-400" : "text-zinc-500 dark:text-zinc-400"}
+                  />
+                  <span>{activeManageItem ? activeManageItem.label : "Manage"}</span>
+                  <ChevronDownIcon
+                    size={14}
+                    className={`transition-transform duration-150 ${manageMenuOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+
+                {manageMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-2 w-60 rounded-2xl bg-white dark:bg-[#181a20] border border-zinc-200/90 dark:border-white/10 shadow-xl p-1.5 z-50 pos-modal-in"
+                  >
+                    <div className="px-2.5 py-1.5 text-[10px] font-extrabold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+                      Restaurant Management
+                    </div>
+                    {manageNav.map((item) => {
+                      const active = pathname === item.href;
+                      const Icon = item.Icon;
+                      return (
+                        <Link
+                          key={item.href}
+                          href={item.href}
+                          role="menuitem"
+                          onClick={() => setManageMenuOpen(false)}
+                          className={`min-h-11 px-3 py-2 rounded-xl flex items-center gap-3 transition-colors ${
+                            active
+                              ? "bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300"
+                              : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-100/80 dark:hover:bg-white/10"
+                          }`}
+                        >
+                          <div
+                            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+                              active
+                                ? "bg-red-100 dark:bg-red-500/20 text-red-600 dark:text-red-300"
+                                : "bg-zinc-100 dark:bg-white/5 text-zinc-500 dark:text-zinc-400"
+                            }`}
+                          >
+                            <Icon size={16} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold leading-tight truncate">{item.label}</div>
+                            {item.description && (
+                              <div className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-tight mt-0.5 truncate">
+                                {item.description}
+                              </div>
+                            )}
+                          </div>
+                        </Link>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">

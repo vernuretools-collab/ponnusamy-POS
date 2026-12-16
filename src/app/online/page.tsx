@@ -3,7 +3,16 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { CheckIcon, ChefHatIcon, ReceiptIcon, SendIcon, TruckIcon, VegBadge } from "@/components/Icons";
+import {
+  CheckIcon,
+  ChefHatIcon,
+  CloseIcon,
+  ReceiptIcon,
+  SendIcon,
+  SettingsIcon,
+  TruckIcon,
+  VegBadge,
+} from "@/components/Icons";
 import { calcTotals, useStore } from "@/lib/store";
 import type { KotStatus, KotTicket, Order } from "@/lib/types";
 
@@ -11,7 +20,7 @@ const KOT_BADGE: Record<KotStatus, string> = {
   NEW: "bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300",
   PREPARING: "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300",
   READY: "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300",
-  SERVED: "bg-slate-200 text-slate-700",
+  SERVED: "bg-zinc-200 dark:bg-white/10 text-zinc-700 dark:text-zinc-300",
 };
 
 export default function OnlineOrdersPage() {
@@ -22,10 +31,23 @@ export default function OnlineOrdersPage() {
   const [copied, setCopied] = useState(false);
   const [simulating, setSimulating] = useState<"SWIGGY" | "ZOMATO" | null>(null);
   const [simMessage, setSimMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showWebhookModal, setShowWebhookModal] = useState(false);
 
   useEffect(() => {
-    setWebhookUrl(`${window.location.origin}/api/webhooks/urbanpiper`);
+    const id = setTimeout(() => {
+      setWebhookUrl(`${window.location.origin}/api/webhooks/urbanpiper`);
+    }, 0);
+    return () => clearTimeout(id);
   }, []);
+
+  useEffect(() => {
+    if (!showWebhookModal) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setShowWebhookModal(false);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [showWebhookModal]);
 
   const onlineOrders = orders.filter((o) => o.channel === "SWIGGY" || o.channel === "ZOMATO");
   const activeOrders = onlineOrders.filter((o) => o.status === "OPEN" || o.status === "BILLED");
@@ -121,13 +143,23 @@ export default function OnlineOrdersPage() {
             Auto-imported orders via UrbanPiper webhook + instant Kitchen KOT sync
           </p>
         </div>
-        <Link
-          href="/kitchen"
-          className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white text-xs sm:text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
-        >
-          <ChefHatIcon size={16} />
-          <span>Open Kitchen KOT</span>
-        </Link>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setShowWebhookModal(true)}
+            className="min-h-11 px-4 py-2.5 rounded-xl bg-white dark:bg-white/10 hover:bg-zinc-50 dark:hover:bg-white/15 active:scale-[0.98] text-zinc-800 dark:text-zinc-100 border border-zinc-200/90 dark:border-white/15 text-xs sm:text-sm font-bold flex items-center gap-2 shadow-2xs transition-all"
+          >
+            <SettingsIcon size={16} className="text-red-600 dark:text-red-400" />
+            <span>Webhook &amp; Test</span>
+          </button>
+          <Link
+            href="/kitchen"
+            className="min-h-11 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white active:scale-[0.98] text-white dark:text-zinc-900 text-xs sm:text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
+          >
+            <ChefHatIcon size={16} />
+            <span>Open Kitchen KOT</span>
+          </Link>
+        </div>
       </div>
 
       {/* KPI Cards */}
@@ -150,74 +182,6 @@ export default function OnlineOrdersPage() {
         </div>
       </div>
 
-      {/* UrbanPiper Webhook Setup & Free Test Simulator */}
-      <div className="pos-card rounded-2xl p-5 mb-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-red-50 dark:bg-red-500/15 border border-red-100 dark:border-red-500/25 text-red-600 flex items-center justify-center">
-              <TruckIcon size={18} />
-            </div>
-            <div>
-              <h2 className="font-extrabold text-zinc-900 dark:text-zinc-50 text-base">UrbanPiper Webhook &amp; Free Test Simulator</h2>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                Paste this URL in UrbanPiper when ready, or click a button below to test a live webhook for free.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex flex-col sm:flex-row gap-2 mb-3.5">
-          <input
-            type="text"
-            readOnly
-            value={webhookUrl}
-            className="flex-1 px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200 dark:border-white/10 text-xs sm:text-sm font-mono text-zinc-700 dark:text-zinc-200"
-          />
-          <button
-            type="button"
-            onClick={handleCopyUrl}
-            className="px-4 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 active:scale-[0.98] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 shrink-0 transition-all"
-          >
-            {copied ? <CheckIcon size={15} /> : null}
-            <span>{copied ? "Copied URL" : "Copy Webhook URL"}</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={simulating !== null}
-            onClick={() => simulateIncomingOrder("SWIGGY")}
-            className="px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
-          >
-            <SendIcon size={15} />
-            <span>{simulating === "SWIGGY" ? "Sending Swiggy Webhook..." : "Simulate Swiggy Order"}</span>
-          </button>
-
-          <button
-            type="button"
-            disabled={simulating !== null}
-            onClick={() => simulateIncomingOrder("ZOMATO")}
-            className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
-          >
-            <SendIcon size={15} />
-            <span>{simulating === "ZOMATO" ? "Sending Zomato Webhook..." : "Simulate Zomato Order"}</span>
-          </button>
-        </div>
-
-        {simMessage && (
-          <div
-            className={`mt-3.5 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold ${
-              simMessage.ok
-                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30"
-                : "bg-red-50 dark:bg-red-500/15 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-500/30"
-            }`}
-          >
-            {simMessage.text}
-          </div>
-        )}
-      </div>
-
       {/* Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div className="inline-flex bg-white/90 dark:bg-[#181a20] rounded-2xl p-1 border border-zinc-200/80 dark:border-white/10 shadow-2xs gap-1">
@@ -234,7 +198,9 @@ export default function OnlineOrdersPage() {
             type="button"
             onClick={() => setTab("COMPLETED")}
             className={`px-4 py-1.5 rounded-xl text-xs sm:text-sm font-bold transition-all tabular-nums ${
-              tab === "COMPLETED" ? "bg-zinc-900 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/10"
+              tab === "COMPLETED"
+                ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-xs"
+                : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/10"
             }`}
           >
             Completed ({completedOrders.length})
@@ -248,7 +214,9 @@ export default function OnlineOrdersPage() {
               type="button"
               onClick={() => setChannelFilter(ch)}
               className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                channelFilter === ch ? "bg-zinc-900 text-white shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/10"
+                channelFilter === ch
+                  ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-xs"
+                  : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-white/10"
               }`}
             >
               {ch === "ALL" ? "All Channels" : ch === "SWIGGY" ? "Swiggy" : "Zomato"}
@@ -260,13 +228,21 @@ export default function OnlineOrdersPage() {
       {/* Orders Grid */}
       {visibleOrders.length === 0 ? (
         <div className="pos-card rounded-3xl p-12 text-center text-zinc-500 dark:text-zinc-400">
-          <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-white/10 text-zinc-400 flex items-center justify-center mx-auto mb-3 border border-zinc-200/70">
+          <div className="w-12 h-12 rounded-2xl bg-zinc-100 dark:bg-white/10 text-zinc-400 flex items-center justify-center mx-auto mb-3 border border-zinc-200/70 dark:border-white/10">
             <TruckIcon size={24} />
           </div>
           <p className="font-extrabold text-zinc-800 dark:text-zinc-100">No {tab.toLowerCase()} Swiggy or Zomato orders</p>
           <p className="text-sm mt-1">
-            Tap <strong>Simulate Swiggy Order</strong> or <strong>Simulate Zomato Order</strong> above to test live webhook import.
+            Live orders from UrbanPiper will appear here automatically, or open the test simulator to send a sample order.
           </p>
+          <button
+            type="button"
+            onClick={() => setShowWebhookModal(true)}
+            className="mt-4 min-h-11 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-white/10 hover:bg-zinc-800 dark:hover:bg-white/15 border border-transparent dark:border-white/15 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-[0.98]"
+          >
+            <SettingsIcon size={15} />
+            <span>Open Webhook &amp; Test Simulator</span>
+          </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -314,7 +290,7 @@ export default function OnlineOrdersPage() {
                     </div>
                   </div>
 
-                  <div className="space-y-1.5 border-t border-b border-zinc-100 py-3 mb-3.5">
+                  <div className="space-y-1.5 border-t border-b border-zinc-100 dark:border-white/10 py-3 mb-3.5">
                     {order.items.map((item) => (
                       <div key={item.id} className="flex items-start justify-between gap-2 text-sm">
                         <div className="flex items-start gap-1.5 min-w-0">
@@ -352,6 +328,114 @@ export default function OnlineOrdersPage() {
               </div>
             );
           })}
+        </div>
+      )}
+      {/* UrbanPiper Webhook & Test Simulator Popup Modal */}
+      {showWebhookModal && (
+        <div
+          className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="webhook-modal-title"
+          onClick={() => setShowWebhookModal(false)}
+        >
+          <div
+            className="w-full max-w-xl bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="px-6 py-5 border-b border-zinc-200/80 dark:border-white/10 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-red-50 dark:bg-red-500/15 border border-red-100 dark:border-red-500/25 text-red-600 dark:text-red-400 flex items-center justify-center shrink-0">
+                  <TruckIcon size={20} />
+                </div>
+                <div>
+                  <h2 id="webhook-modal-title" className="text-lg font-extrabold tracking-tight text-zinc-900 dark:text-zinc-50 leading-tight">
+                    UrbanPiper Webhook &amp; Test Simulator
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    Connect Swiggy &amp; Zomato via UrbanPiper or trigger a free test order.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWebhookModal(false)}
+                aria-label="Close webhook modal"
+                className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-600 dark:text-zinc-300 flex items-center justify-center transition-colors shrink-0"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 space-y-5">
+              <div>
+                <label
+                  htmlFor="urbanpiper-webhook-url"
+                  className="block text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2"
+                >
+                  Webhook Endpoint URL
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    id="urbanpiper-webhook-url"
+                    type="text"
+                    readOnly
+                    value={webhookUrl}
+                    className="flex-1 min-h-11 px-3.5 py-2.5 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200 dark:border-white/10 text-xs sm:text-sm font-mono text-zinc-700 dark:text-zinc-200"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCopyUrl}
+                    className="min-h-11 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white active:scale-[0.98] text-white dark:text-zinc-900 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 shrink-0 transition-all"
+                  >
+                    {copied ? <CheckIcon size={15} /> : null}
+                    <span>{copied ? "Copied URL" : "Copy URL"}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-zinc-100 dark:border-white/10">
+                <div className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2.5">
+                  Free Live Webhook Simulator
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    disabled={simulating !== null}
+                    onClick={() => simulateIncomingOrder("SWIGGY")}
+                    className="min-h-11 px-4 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-all"
+                  >
+                    <SendIcon size={15} />
+                    <span>{simulating === "SWIGGY" ? "Sending Swiggy..." : "Simulate Swiggy Order"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={simulating !== null}
+                    onClick={() => simulateIncomingOrder("ZOMATO")}
+                    className="min-h-11 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] disabled:opacity-60 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-xs transition-all"
+                  >
+                    <SendIcon size={15} />
+                    <span>{simulating === "ZOMATO" ? "Sending Zomato..." : "Simulate Zomato Order"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {simMessage && (
+                <div
+                  className={`px-4 py-3 rounded-xl text-xs sm:text-sm font-semibold ${
+                    simMessage.ok
+                      ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-500/30"
+                      : "bg-red-50 dark:bg-red-500/15 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-500/30"
+                  }`}
+                >
+                  {simMessage.text}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </AppShell>

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { DishImage } from "@/components/DishImage";
 import {
@@ -22,12 +22,20 @@ import {
   VegBadge,
 } from "@/components/Icons";
 import { ManagerAuthModal } from "@/components/ManagerAuthModal";
+import { ModifierModal } from "@/components/ModifierModal";
 import { UpiQrCard } from "@/components/UpiQrCard";
+import {
+  calcEffectiveRecipeLines,
+  formatModifierSummary,
+  hasModifiers,
+  sortModifiersForDisplay,
+} from "@/lib/modifiers";
 import { can } from "@/lib/permissions";
 import { escapeHtml, printThermalHtml } from "@/lib/print";
 import { calcItemsTotals, calcTotals, getUnbilledItems, useStore } from "@/lib/store";
-import type { Bill, OrderChannel, OrderItem, PaymentMethod } from "@/lib/types";
+import type { Bill, MenuItem, OrderChannel, OrderItem, PaymentMethod } from "@/lib/types";
 import { buildUpiPaymentUri, generateUpiQrSvg, isValidUpiId } from "@/lib/upi";
+import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 import { buildWhatsAppBillUrl } from "@/lib/whatsapp";
 
 const CHANNEL_LABEL: Record<OrderChannel, string> = {
@@ -41,7 +49,7 @@ export default function OrderPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-slate-100 text-slate-500 font-medium">
+        <div className="min-h-screen flex items-center justify-center bg-[#f6f5f1] dark:bg-[#0f1115] text-zinc-500 dark:text-zinc-400 font-medium">
           Loading order...
         </div>
       }
@@ -56,6 +64,7 @@ function OrderPageInner() {
   const router = useRouter();
   const {
     orders,
+    kots,
     bills,
     zones,
     tables,
@@ -72,9 +81,12 @@ function OrderPageInner() {
     sendKot,
     markOrderBilled,
     transferTable,
+    mergeTables,
+    splitOrderToTable,
     settleOrder,
     settlePartialOrder,
     cancelEmptyOrder,
+    cancelUnsentOrder,
     cancelKotItem,
   } = useStore();
 
@@ -83,6 +95,12 @@ function OrderPageInner() {
   const [vegOnly, setVegOnly] = useState(false);
   const [toast, setToast] = useState<{ text: string; kind: "ok" | "error" } | null>(null);
   const [showTransferModal, setShowTransferModal] = useState(false);
+  const [showMergeModal, setShowMergeModal] = useState(false);
+  const [showMobileCart, setShowMobileCart] = useState(false);
+  const [mergeModalTab, setMergeModalTab] = useState<"MERGE" | "UNMERGE">("MERGE");
+  const [selectedMergeOrderIds, setSelectedMergeOrderIds] = useState<string[]>([]);
+  const [unmergeTargetTableId, setUnmergeTargetTableId] = useState<string | null>(null);
+  const [unmergeQtyByItemId, setUnmergeQtyByItemId] = useState<Record<string, number>>({});
   const [showBillModal, setShowBillModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("UPI");
   const [isSplitMode, setIsSplitMode] = useState(false);
@@ -93,10 +111,28 @@ function OrderPageInner() {
   });
   const [settledBill, setSettledBill] = useState<Bill | null>(null);
   const [settledOrderClosed, setSettledOrderClosed] = useState(true);
+
+  useEscapeKey(showMobileCart, () => setShowMobileCart(false));
+  useEscapeKey(showTransferModal, () => setShowTransferModal(false));
+  useEscapeKey(showMergeModal, () => {
+    setShowMergeModal(false);
+    setSelectedMergeOrderIds([]);
+    setUnmergeTargetTableId(null);
+    setUnmergeQtyByItemId({});
+  });
+  useEscapeKey(showBillModal, () => {
+    setShowBillModal(false);
+    if (settledBill && settledOrderClosed) router.push("/tables");
+  });
   const [isItemSplitMode, setIsItemSplitMode] = useState(false);
   const [selectedSplitQty, setSelectedSplitQty] = useState<Record<string, number>>({});
   const [customerPhone, setCustomerPhone] = useState("");
   const [cancelTargetItem, setCancelTargetItem] = useState<OrderItem | null>(null);
+  const [modifierTargetItem, setModifierTargetItem] = useState<MenuItem | null>(null);
+  const [isSettling, setIsSettling] = useState(false);
+  const [isSendingKot, setIsSendingKot] = useState(false);
+  const settlingRef = useRef(false);
+  const sendingKotRef = useRef(false);
 
   const order = orders.find((o) => o.id === params.id);
 
@@ -108,9 +144,9 @@ function OrderPageInner() {
   if (!order) {
     return (
       <AppShell requiredPerm="TAKE_ORDER">
-        <div className="max-w-md mx-auto mt-12 bg-white dark:bg-[#181a20] rounded-2xl p-6 border border-slate-200 text-center">
-          <h2 className="text-lg font-bold text-slate-900">Order not found</h2>
-          <p className="text-sm text-slate-500 mt-1">This order may have been closed or cancelled.</p>
+        <div className="max-w-md mx-auto mt-12 bg-white dark:bg-[#181a20] rounded-2xl p-6 border border-zinc-200/80 dark:border-white/10 text-center">
+          <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50">Order not found</h2>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400 mt-1">This order may have been closed or cancelled.</p>
           <button
             type="button"
             onClick={() => router.push("/tables")}
@@ -154,12 +190,13 @@ function OrderPageInner() {
       }
     : calcItemsTotals(activeBillItems, order.discountPercent || 0, settings.gstPercent);
 
-  // Track ingredients already claimed by unsent items in this order
+  // Track ingredients already claimed by unsent items in this order (with chef portion scaling & add-on recipes)
   const pendingUsage: Record<string, number> = {};
   for (const oi of order.items) {
     const delta = Math.max(0, oi.qty - oi.kotSentQty);
     if (delta <= 0) continue;
-    for (const line of recipes[oi.menuItemId] ?? []) {
+    const effective = calcEffectiveRecipeLines(recipes[oi.menuItemId] ?? [], oi.modifiers);
+    for (const line of effective) {
       pendingUsage[line.inventoryItemId] =
         (pendingUsage[line.inventoryItemId] ?? 0) + line.qtyPerDish * delta;
     }
@@ -194,12 +231,22 @@ function OrderPageInner() {
   }
 
   function handleSendKot() {
-    if (!order) return;
-    const res = sendKot(order.id);
-    if (res.ok && res.ticket) {
-      flash(`KOT #${res.ticket.kotNumber} sent to kitchen`, "ok");
-    } else {
-      flash(res.error ?? "Nothing new to send", "error");
+    if (!order || sendingKotRef.current) return;
+    sendingKotRef.current = true;
+    setIsSendingKot(true);
+    try {
+      const res = sendKot(order.id);
+      if (res.ok && res.ticket) {
+        const kotNums = (res.tickets ?? [res.ticket]).map((t) => `#${t.kotNumber}`).join(", ");
+        flash(`KOT ${kotNums} sent to kitchen`, "ok");
+      } else {
+        flash(res.error ?? "Nothing new to send", "error");
+      }
+    } finally {
+      setTimeout(() => {
+        sendingKotRef.current = false;
+        setIsSendingKot(false);
+      }, 450);
     }
   }
 
@@ -231,6 +278,69 @@ function OrderPageInner() {
     }
   }
 
+  const mergeableOrders = orders.filter(
+    (o) => o.id !== order.id && o.channel === "DINE_IN" && (o.status === "OPEN" || o.status === "BILLED")
+  );
+  const selectedMergeOrders = mergeableOrders.filter((o) => selectedMergeOrderIds.includes(o.id));
+  const selectedMergeItemCount = selectedMergeOrders.reduce(
+    (sum, o) => sum + o.items.reduce((s, i) => s + i.qty, 0),
+    0
+  );
+  const selectedMergeTotal = selectedMergeOrders.reduce(
+    (sum, o) => sum + calcTotals(o, settings.gstPercent).total,
+    0
+  );
+
+  function toggleMergeOrder(id: string) {
+    setSelectedMergeOrderIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  }
+
+  function handleConfirmMerge() {
+    if (!order || selectedMergeOrders.length === 0) return;
+    const res = mergeTables(
+      order.id,
+      selectedMergeOrders.map((o) => o.id)
+    );
+    setShowMergeModal(false);
+    setSelectedMergeOrderIds([]);
+    if (res.ok) {
+      const names = (res.mergedTableNames ?? []).map((n) => `Table ${n}`).join(", ");
+      flash(
+        `Merged ${names} (${res.mergedItemCount ?? 0} items) into ${orderTitle}`,
+        "ok"
+      );
+    } else {
+      flash(res.error ?? "Could not merge tables", "error");
+    }
+  }
+
+  const availableTables = tables.filter((t) => t.status === "AVAILABLE");
+  const selectedUnmergeTable = availableTables.find((t) => t.id === unmergeTargetTableId) ?? null;
+  const unmergePickedCount = unbilledItems.reduce(
+    (sum, item) => sum + Math.min(item.qty, Math.max(0, unmergeQtyByItemId[item.id] ?? 0)),
+    0
+  );
+  const totalOrderItemQty = order.items.reduce((sum, i) => sum + i.qty, 0);
+  const unmergeMovesEverything = unmergePickedCount > 0 && unmergePickedCount >= totalOrderItemQty;
+
+  function handleConfirmUnmerge() {
+    if (!order || !selectedUnmergeTable) return;
+    const res = splitOrderToTable(order.id, selectedUnmergeTable.id, unmergeQtyByItemId);
+    if (res.ok) {
+      setShowMergeModal(false);
+      setUnmergeTargetTableId(null);
+      setUnmergeQtyByItemId({});
+      flash(
+        `Unmerged ${res.movedItemCount ?? 0} item(s) to Table ${res.tableName} (no duplicate KOT sent)`,
+        "ok"
+      );
+    } else {
+      flash(res.error ?? "Could not unmerge items", "error");
+    }
+  }
+
   const splitParsed: Record<PaymentMethod, number> = {
     UPI: Math.max(0, Math.round(Number(splitAmounts.UPI) || 0)),
     CASH: Math.max(0, Math.round(Number(splitAmounts.CASH) || 0)),
@@ -240,7 +350,7 @@ function OrderPageInner() {
   const splitRemaining = activeBillTotals.total - splitSum;
 
   function handleSettle() {
-    if (!order) return;
+    if (!order || settlingRef.current) return;
     if (activeBillItems.length === 0) {
       flash("Select at least one item to bill", "error");
       return;
@@ -249,38 +359,38 @@ function OrderPageInner() {
       flash(`Split total (₹${splitSum}) must equal ₹${activeBillTotals.total}`, "error");
       return;
     }
-    // Auto-send any unsent items to KOT before settling if needed
-    if (pendingKotCount > 0) {
-      const kotRes = sendKot(order.id);
-      if (!kotRes.ok) {
-        setShowBillModal(false);
-        flash(kotRes.error ?? "Insufficient stock for pending KOT items", "error");
+
+    settlingRef.current = true;
+    setIsSettling(true);
+    try {
+      if (isItemSplitMode) {
+        const res = settlePartialOrder(
+          order.id,
+          selectedSplitQty,
+          paymentMethod,
+          isSplitMode ? splitParsed : undefined
+        );
+        if (res.ok && res.bill) {
+          setSettledBill(res.bill);
+          setSettledOrderClosed(Boolean(res.orderClosed));
+        } else {
+          flash(res.error ?? "Could not settle split bill", "error");
+        }
         return;
       }
-    }
 
-    if (isItemSplitMode) {
-      const res = settlePartialOrder(
-        order.id,
-        selectedSplitQty,
-        paymentMethod,
-        isSplitMode ? splitParsed : undefined
-      );
+      const res = settleOrder(order.id, paymentMethod, isSplitMode ? splitParsed : undefined);
       if (res.ok && res.bill) {
         setSettledBill(res.bill);
-        setSettledOrderClosed(Boolean(res.orderClosed));
+        setSettledOrderClosed(true);
       } else {
-        flash(res.error ?? "Could not settle split bill", "error");
+        flash(res.error ?? "Could not settle bill", "error");
       }
-      return;
-    }
-
-    const res = settleOrder(order.id, paymentMethod, isSplitMode ? splitParsed : undefined);
-    if (res.ok && res.bill) {
-      setSettledBill(res.bill);
-      setSettledOrderClosed(true);
-    } else {
-      flash(res.error ?? "Could not settle bill", "error");
+    } finally {
+      setTimeout(() => {
+        settlingRef.current = false;
+        setIsSettling(false);
+      }, 500);
     }
   }
 
@@ -299,10 +409,11 @@ function OrderPageInner() {
         : orderTitle;
     const dateStr = new Date(settledBill?.paidAt ?? order.createdAt).toLocaleString("en-IN");
     const itemsHtml = activeBillItems
-      .map(
-        (item) =>
-          `<div class="row"><span>${escapeHtml(item.name)} x${item.qty}</span><span>${item.price * item.qty}</span></div>`
-      )
+      .map((item) => {
+        const modText = formatModifierSummary(item.modifiers);
+        const modHtml = modText ? `<div class="note" style="font-size:10px;">${escapeHtml(modText)}</div>` : "";
+        return `<div class="row"><span>${escapeHtml(item.name)} x${item.qty}</span><span>${item.price * item.qty}</span></div>${modHtml}`;
+      })
       .join("");
     const discountHtml =
       activeBillTotals.discountAmount > 0
@@ -349,7 +460,7 @@ function OrderPageInner() {
       <div class="divider"></div>
       <div class="sub">Bill: ${escapeHtml(billLabel)} | ${escapeHtml(printSourceTitle)}</div>
       <div class="sub">Date: ${escapeHtml(dateStr)}</div>
-      <div class="sub">Cashier: ${escapeHtml(currentStaff?.name ?? "Cashier")}</div>
+      <div class="sub">Cashier: ${escapeHtml(settledBill?.staffName ?? currentStaff?.name ?? "Cashier")}</div>
       <div class="divider"></div>
       ${itemsHtml}
       <div class="divider"></div>
@@ -397,16 +508,54 @@ function OrderPageInner() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {order.status !== "PAID" &&
+            order.status !== "CANCELLED" &&
+            order.items.length > 0 &&
+            order.items.every((i) => i.kotSentQty === 0) &&
+            orderBills.length === 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const res = cancelUnsentOrder(order.id);
+                  if (res.ok) {
+                    router.push("/tables");
+                  } else {
+                    flash(res.error ?? "Could not cancel order", "error");
+                  }
+                }}
+                className="px-3.5 py-2 min-h-10 rounded-xl bg-red-50 dark:bg-red-500/15 border border-red-200 dark:border-red-500/30 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all"
+              >
+                <CloseIcon size={14} />
+                <span>Cancel Order</span>
+              </button>
+            )}
+
           {order.channel === "DINE_IN" && order.status !== "PAID" && order.status !== "CANCELLED" && (
-            <button
-              type="button"
-              onClick={() => setShowTransferModal(true)}
-              className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200/90 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-white/10 text-zinc-800 dark:text-zinc-100 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all"
-            >
-              <ArrowRightLeftIcon size={14} />
-              <span>Transfer Table</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setMergeModalTab("MERGE");
+                  setSelectedMergeOrderIds([]);
+                  setUnmergeTargetTableId(null);
+                  setUnmergeQtyByItemId({});
+                  setShowMergeModal(true);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200/90 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-white/10 text-zinc-800 dark:text-zinc-100 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all"
+              >
+                <PlusIcon size={14} />
+                <span>Merge / Unmerge</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTransferModal(true)}
+                className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200/90 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-white/10 text-zinc-800 dark:text-zinc-100 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-all"
+              >
+                <ArrowRightLeftIcon size={14} />
+                <span>Transfer Table</span>
+              </button>
+            </>
           )}
 
           {toast && (
@@ -490,7 +639,10 @@ function OrderPageInner() {
           {/* Dish Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
             {filteredMenu.map((item) => {
-              const inCart = order.items.find((i) => i.menuItemId === item.id);
+              const inCartQty = order.items
+                .filter((i) => i.menuItemId === item.id)
+                .reduce((sum, i) => sum + i.qty, 0);
+              const customizable = hasModifiers(item);
               const missingIng = missingIngredientFor(item.id);
               const isOutOfStock = !item.available || Boolean(missingIng);
               return (
@@ -498,11 +650,17 @@ function OrderPageInner() {
                   key={item.id}
                   type="button"
                   disabled={isOutOfStock || order.status === "PAID"}
-                  onClick={() => addItemToOrder(order.id, item)}
+                  onClick={() => {
+                    if (customizable) {
+                      setModifierTargetItem(item);
+                    } else {
+                      addItemToOrder(order.id, item);
+                    }
+                  }}
                   className={`group text-left rounded-2xl border bg-white dark:bg-[#181a20] overflow-hidden pos-card-hover flex flex-col justify-between shadow-[0_1px_2px_rgba(24,24,27,0.04)] ${
                     isOutOfStock
                       ? "opacity-50 border-zinc-200 dark:border-white/10 cursor-not-allowed"
-                      : inCart
+                      : inCartQty > 0
                         ? "border-red-500 ring-2 ring-red-500/20 active:scale-[0.98]"
                         : "border-zinc-200/90 dark:border-white/10 hover:border-zinc-300 active:scale-[0.98]"
                   }`}
@@ -516,9 +674,9 @@ function OrderPageInner() {
                     <span className="absolute top-2 right-2 bg-white/95 backdrop-blur-xs p-1 rounded-lg shadow-xs">
                       <VegBadge isVeg={item.isVeg} />
                     </span>
-                    {inCart && (
+                    {inCartQty > 0 && (
                       <span className="absolute top-2 left-2 text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-red-600 text-white shadow-sm tabular-nums">
-                        {inCart.qty} in cart
+                        {inCartQty} in cart
                       </span>
                     )}
                     {isOutOfStock && (
@@ -538,7 +696,7 @@ function OrderPageInner() {
                       <span className="font-extrabold text-[15px] text-zinc-900 dark:text-zinc-50 tabular-nums">₹{item.price}</span>
                       {!isOutOfStock && (
                         <span className="text-xs font-bold text-red-700 dark:text-red-400 bg-red-50 dark:bg-red-500/15 group-hover:bg-red-100 dark:group-hover:bg-red-500/25 px-2 py-0.5 rounded-lg flex items-center gap-0.5 transition-colors">
-                          <PlusIcon size={13} /> Add
+                          <PlusIcon size={13} /> {customizable ? "Options" : "Add"}
                         </span>
                       )}
                     </div>
@@ -549,12 +707,31 @@ function OrderPageInner() {
           </div>
         </div>
 
-        {/* Right: Order Cart & Actions */}
-        <div className="lg:col-span-5 xl:col-span-4 pos-card rounded-3xl overflow-hidden lg:sticky lg:top-20">
-          <div className="px-5 py-3.5 bg-zinc-900 text-white flex items-center justify-between">
+        {/* Right: Order Cart & Actions (desktop column / mobile bottom sheet) */}
+        <div
+          role={showMobileCart ? "dialog" : undefined}
+          aria-modal={showMobileCart ? true : undefined}
+          aria-label={showMobileCart ? "Current order cart" : undefined}
+          className={`lg:col-span-5 xl:col-span-4 pos-card overflow-hidden lg:sticky lg:top-20 lg:rounded-3xl ${
+            showMobileCart
+              ? "fixed inset-x-0 bottom-0 z-50 rounded-t-3xl max-h-[88vh] overflow-y-auto pos-modal-in lg:static lg:inset-auto lg:z-auto lg:max-h-none lg:overflow-hidden lg:block"
+              : "hidden lg:block rounded-3xl"
+          }`}
+        >
+          <div className="px-5 py-3.5 bg-zinc-900 dark:bg-[#0f1115] dark:border-b dark:border-white/10 text-white flex items-center justify-between gap-2">
             <div className="font-extrabold text-sm tracking-tight">Current Order</div>
-            <div className="text-xs font-semibold text-zinc-300 bg-white/10 px-2.5 py-0.5 rounded-full tabular-nums">
-              {order.items.reduce((s, i) => s + i.qty, 0)} items
+            <div className="flex items-center gap-2">
+              <div className="text-xs font-semibold text-zinc-300 bg-white/10 px-2.5 py-0.5 rounded-full tabular-nums">
+                {order.items.reduce((s, i) => s + i.qty, 0)} items
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobileCart(false)}
+                aria-label="Close cart"
+                className="lg:hidden w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+              >
+                <CloseIcon size={16} />
+              </button>
             </div>
           </div>
 
@@ -562,7 +739,8 @@ function OrderPageInner() {
           <div className="divide-y divide-zinc-100 dark:divide-white/10 max-h-[380px] overflow-y-auto">
             {order.items.length === 0 ? (
               <div className="p-10 text-center text-sm text-zinc-400 font-medium">
-                Tap dishes on the left to add them to this order.
+                <span className="hidden lg:inline">Tap dishes on the left to add them to this order.</span>
+                <span className="lg:hidden">Tap dishes to add them to this order.</span>
               </div>
             ) : (
               order.items.map((item) => {
@@ -578,20 +756,38 @@ function OrderPageInner() {
                           <VegBadge isVeg={item.isVeg} />
                           <span className="font-bold text-sm text-zinc-900 dark:text-zinc-50 truncate">{item.name}</span>
                         </div>
+                        {item.modifiers && item.modifiers.length > 0 && (
+                          <div className="flex flex-wrap gap-1 mt-1">
+                            {sortModifiersForDisplay(item.modifiers).map((m) => (
+                              <span
+                                key={`${m.groupId}:${m.optionId}`}
+                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
+                                  m.kind === "PORTION"
+                                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                                    : m.kind === "PREP"
+                                      ? "bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 border border-amber-200/70 dark:border-amber-500/30"
+                                      : "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300 border border-red-200/70 dark:border-red-500/30"
+                                }`}
+                              >
+                                {m.kind === "ADDON" || m.priceDelta > 0 ? `+${m.optionName}` : m.optionName}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[11px]">
                           <span className="text-zinc-500 dark:text-zinc-400 tabular-nums">₹{item.price} each</span>
                           {item.kotSentQty > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 font-bold tabular-nums">
+                            <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-500/30 font-bold tabular-nums">
                               KOT sent: {item.kotSentQty}
                             </span>
                           )}
                           {pending > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200/70 font-bold tabular-nums">
+                            <span className="px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-200/70 dark:border-amber-500/30 font-bold tabular-nums">
                               New: +{pending}
                             </span>
                           )}
                           {billedQty > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200/70 font-bold tabular-nums">
+                            <span className="px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-200/70 dark:border-sky-500/30 font-bold tabular-nums">
                               Paid: {billedQty}/{item.qty}
                             </span>
                           )}
@@ -610,7 +806,7 @@ function OrderPageInner() {
                                 setCancelTargetItem(item);
                               }
                             }}
-                            className={`w-7 h-7 flex items-center justify-center transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+                            className={`w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
                               !fullyBilled && item.qty <= item.kotSentQty && cancellableSentQty > 0
                                 ? "bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300"
                                 : "bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200"
@@ -624,18 +820,18 @@ function OrderPageInner() {
                             }
                             aria-label="Decrease quantity"
                           >
-                            <MinusIcon size={13} />
+                            <MinusIcon size={16} />
                           </button>
-                          <span className="w-7 text-center text-xs font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">
+                          <span className="w-8 text-center text-sm font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">
                             {item.qty}
                           </span>
                           <button
                             type="button"
                             onClick={() => updateOrderItemQty(order.id, item.id, 1)}
-                            className="w-7 h-7 flex items-center justify-center bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
+                            className="w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
                             aria-label="Increase quantity"
                           >
-                            <PlusIcon size={13} />
+                            <PlusIcon size={16} />
                           </button>
                         </div>
                         <div className="w-14 text-right font-extrabold text-sm text-zinc-900 dark:text-zinc-50 tabular-nums">
@@ -649,7 +845,7 @@ function OrderPageInner() {
                       value={item.note ?? ""}
                       onChange={(e) => updateOrderItemNote(order.id, item.id, e.target.value)}
                       placeholder="Kitchen note (e.g. less spicy, no onion)"
-                      className="w-full px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10 text-xs text-zinc-700 dark:text-zinc-200 placeholder:text-zinc-400 focus:outline-none focus:bg-white focus:border-red-500 transition-colors"
+                      className="w-full px-3 py-1.5 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10 text-xs text-zinc-700 dark:text-zinc-200 placeholder:text-zinc-400 focus:outline-none focus:bg-white dark:focus:bg-white/10 focus:border-red-500 transition-colors"
                     />
                   </div>
                 );
@@ -682,7 +878,7 @@ function OrderPageInner() {
             <div className="grid grid-cols-1 gap-2 pt-3">
               <button
                 type="button"
-                disabled={pendingKotCount === 0}
+                disabled={pendingKotCount === 0 || isSendingKot}
                 onClick={handleSendKot}
                 className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-[0.99] disabled:opacity-40 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-xs transition-all"
               >
@@ -719,11 +915,75 @@ function OrderPageInner() {
         </div>
       </div>
 
+      {/* Mobile: spacer so the sticky cart bar never hides the last dishes */}
+      <div className="h-20 lg:hidden" aria-hidden />
+
+      {/* Mobile: bottom-sheet backdrop */}
+      {showMobileCart && (
+        <div
+          className="lg:hidden fixed inset-0 z-40 bg-zinc-950/60 backdrop-blur-sm pos-backdrop-in"
+          onClick={() => setShowMobileCart(false)}
+          aria-hidden
+        />
+      )}
+
+      {/* Mobile: sticky cart bar (above Android bottom nav) */}
+      {!showMobileCart && (
+        <div className="lg:hidden fixed inset-x-0 bottom-[68px] md:bottom-0 z-20 px-3 pb-2 md:pb-3">
+          <div className="max-w-3xl mx-auto flex items-center gap-2 p-2 rounded-2xl bg-white/95 dark:bg-[#181a20]/95 backdrop-blur-md border border-zinc-200/90 dark:border-white/10 shadow-[0_8px_30px_rgba(24,24,27,0.18)]">
+            <button
+              type="button"
+              onClick={() => setShowMobileCart(true)}
+              className="flex-1 min-w-0 min-h-11 px-3 rounded-xl flex items-center gap-2.5 text-left hover:bg-zinc-100 dark:hover:bg-white/10 transition-colors"
+              aria-label="View cart"
+            >
+              <span className="relative shrink-0 w-9 h-9 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 flex items-center justify-center">
+                <ReceiptIcon size={16} />
+                {pendingKotCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-500 text-white text-[10px] font-black flex items-center justify-center tabular-nums">
+                    {pendingKotCount}
+                  </span>
+                )}
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 tabular-nums">
+                  {order.items.reduce((s, i) => s + i.qty, 0)} items · View Cart
+                </span>
+                <span className="block text-base font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums leading-tight">
+                  ₹{totals.total}
+                </span>
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={pendingKotCount === 0 || isSendingKot}
+              onClick={handleSendKot}
+              className="min-h-11 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-[0.98] disabled:opacity-40 text-white text-sm font-bold flex items-center gap-1.5 shrink-0 shadow-xs transition-all tabular-nums"
+            >
+              <SendIcon size={15} />
+              <span>{pendingKotCount > 0 ? `Send KOT (${pendingKotCount})` : "KOT Sent"}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Bill & Payment Modal */}
       {showBillModal && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md max-h-[92vh] flex flex-col bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden">
-            <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between shrink-0">
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label={settledBill ? `Bill #${settledBill.billNumber} Paid` : `Bill — ${orderTitle}`}
+          onClick={() => {
+            setShowBillModal(false);
+            if (settledBill && settledOrderClosed) router.push("/tables");
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md max-h-[92vh] flex flex-col bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in"
+          >
+            <div className="px-6 py-4 bg-zinc-900 dark:bg-[#0f1115] dark:border-b dark:border-white/10 text-white flex items-center justify-between shrink-0">
               <div>
                 <h2 className="text-lg font-extrabold tracking-tight">
                   {settledBill ? `Bill #${settledBill.billNumber} Paid` : `Bill — ${orderTitle}`}
@@ -744,6 +1004,16 @@ function OrderPageInner() {
             </div>
 
             <div className="p-6 space-y-4 overflow-y-auto">
+              {/* Direct-settlement notice when order has items not yet sent to Kitchen */}
+              {!settledBill && pendingKotCount > 0 && (
+                <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 dark:bg-amber-500/15 border border-amber-200/90 dark:border-amber-500/30 text-amber-900 dark:text-amber-200 text-xs font-semibold flex items-start gap-2">
+                  <AlertTriangleIcon size={15} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    {pendingKotCount} item{pendingKotCount > 1 ? "s" : ""} not sent to Kitchen — settling will close the bill directly without firing a KOT.
+                  </span>
+                </div>
+              )}
+
               {/* Full Bill vs Split by Items Mode Toggle (only before payment) */}
               {!settledBill && unbilledTotalQty > 1 && (
                 <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-zinc-100 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10">
@@ -816,6 +1086,11 @@ function OrderPageInner() {
                         <div key={item.id} className="py-2.5 flex items-center justify-between gap-2 text-sm">
                           <div className="min-w-0">
                             <div className="font-bold text-zinc-900 dark:text-zinc-50 truncate">{item.name}</div>
+                            {item.modifiers && item.modifiers.length > 0 && (
+                              <div className="text-[11px] font-semibold text-red-700 dark:text-red-300 truncate">
+                                {formatModifierSummary(item.modifiers)}
+                              </div>
+                            )}
                             <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
                               ₹{item.price} · {item.qty} unbilled
                             </div>
@@ -866,11 +1141,18 @@ function OrderPageInner() {
               ) : (
                 <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/10 text-sm">
                   {activeBillItems.map((item) => (
-                    <div key={item.id} className="py-1.5 flex justify-between">
-                      <span className="text-zinc-700 dark:text-zinc-200">
-                        {item.name} × {item.qty}
-                      </span>
-                      <span className="font-semibold text-zinc-900 dark:text-zinc-50 tabular-nums">₹{item.price * item.qty}</span>
+                    <div key={item.id} className="py-1.5 flex justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-zinc-700 dark:text-zinc-200 truncate">
+                          {item.name} × {item.qty}
+                        </div>
+                        {item.modifiers && item.modifiers.length > 0 && (
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                            {formatModifierSummary(item.modifiers)}
+                          </div>
+                        )}
+                      </div>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-50 tabular-nums shrink-0">₹{item.price * item.qty}</span>
                     </div>
                   ))}
                 </div>
@@ -888,7 +1170,7 @@ function OrderPageInner() {
                         onClick={() => setOrderDiscount(order.id, pct)}
                         className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors tabular-nums ${
                           order.discountPercent === pct
-                            ? "bg-zinc-900 text-white"
+                            ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
                             : "bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-white/15"
                         }`}
                       >
@@ -1063,7 +1345,7 @@ function OrderPageInner() {
                     </button>
                     <button
                       type="button"
-                      disabled={activeBillItems.length === 0 || (isSplitMode && splitRemaining !== 0)}
+                      disabled={activeBillItems.length === 0 || (isSplitMode && splitRemaining !== 0) || isSettling}
                       onClick={handleSettle}
                       className="flex-1 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 active:scale-[0.99] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-xs transition-all"
                     >
@@ -1133,7 +1415,7 @@ function OrderPageInner() {
                     <button
                       type="button"
                       onClick={handlePrintBill}
-                      className="flex-1 py-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition-colors"
+                      className="flex-1 py-3 rounded-xl bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white text-white dark:text-zinc-900 font-bold text-sm flex items-center justify-center gap-1.5 transition-colors"
                     >
                       <PrinterIcon size={16} />
                       <span>Print 80mm Receipt</span>
@@ -1163,11 +1445,388 @@ function OrderPageInner() {
         </div>
       )}
 
+      {/* Merge / Unmerge Table Modal */}
+      {showMergeModal && (
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label={mergeModalTab === "MERGE" ? `Merge into ${orderTitle}` : `Unmerge from ${orderTitle}`}
+          onClick={() => {
+            setShowMergeModal(false);
+            setSelectedMergeOrderIds([]);
+            setUnmergeTargetTableId(null);
+            setUnmergeQtyByItemId({});
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden flex flex-col max-h-[90vh] pos-modal-in"
+          >
+            <div className="px-6 py-4 bg-zinc-900 dark:bg-[#0f1115] dark:border-b dark:border-white/10 text-white flex items-center justify-between shrink-0">
+              <div>
+                <h2 className="text-lg font-extrabold tracking-tight">
+                  {mergeModalTab === "MERGE" ? `Merge into ${orderTitle}` : `Unmerge from ${orderTitle}`}
+                </h2>
+                <p className="text-xs text-zinc-300">
+                  {mergeModalTab === "MERGE"
+                    ? `Select 1 or more occupied tables to combine into Order #${order.orderNumber}`
+                    : "Move selected dishes back to an available table without re-firing KOTs"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMergeModal(false);
+                  setSelectedMergeOrderIds([]);
+                  setUnmergeTargetTableId(null);
+                  setUnmergeQtyByItemId({});
+                }}
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+                aria-label="Close"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
+
+            <div className="px-5 pt-4 shrink-0">
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-2xl bg-zinc-100 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setMergeModalTab("MERGE")}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition-all ${
+                    mergeModalTab === "MERGE"
+                      ? "bg-white dark:bg-[#181a20] text-zinc-900 dark:text-zinc-50 shadow-xs"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                  }`}
+                >
+                  Merge Tables
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMergeModalTab("UNMERGE")}
+                  className={`py-2 rounded-xl text-xs font-extrabold transition-all ${
+                    mergeModalTab === "UNMERGE"
+                      ? "bg-white dark:bg-[#181a20] text-zinc-900 dark:text-zinc-50 shadow-xs"
+                      : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white"
+                  }`}
+                >
+                  Unmerge to Table
+                </button>
+              </div>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-4">
+              {mergeModalTab === "MERGE" ? (
+                <>
+                  {mergeableOrders.length > 1 && (
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-zinc-500 dark:text-zinc-400">
+                        Tap tables to multi-select ({selectedMergeOrders.length} selected)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMergeOrderIds(mergeableOrders.map((o) => o.id))}
+                          className="font-bold text-red-600 dark:text-red-400 hover:underline"
+                        >
+                          Select All
+                        </button>
+                        <span className="text-zinc-300 dark:text-zinc-600">·</span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMergeOrderIds([])}
+                          className="font-bold text-zinc-500 dark:text-zinc-400 hover:underline"
+                        >
+                          Clear
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {zones.map((zone) => {
+                    const zoneMergeable = mergeableOrders
+                      .map((mo) => ({
+                        mo,
+                        table: tables.find((t) => t.id === mo.tableId),
+                      }))
+                      .filter((x) => x.table && x.table.zoneId === zone.id)
+                      .sort((a, b) =>
+                        (a.table?.name ?? "").localeCompare(b.table?.name ?? "", undefined, {
+                          numeric: true,
+                          sensitivity: "base",
+                        })
+                      );
+                    if (zoneMergeable.length === 0) return null;
+                    return (
+                      <div key={zone.id}>
+                        <div className="flex items-center gap-2 mb-2">
+                          <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: zone.color }} />
+                          <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                            {zone.name}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          {zoneMergeable.map(({ mo, table }) => {
+                            const moTotal = calcTotals(mo, settings.gstPercent).total;
+                            const moQty = mo.items.reduce((s, i) => s + i.qty, 0);
+                            const isSelected = selectedMergeOrderIds.includes(mo.id);
+                            return (
+                              <button
+                                key={mo.id}
+                                type="button"
+                                onClick={() => toggleMergeOrder(mo.id)}
+                                className={`p-3 rounded-2xl border-2 text-left transition-all ${
+                                  isSelected
+                                    ? "border-red-600 bg-red-50 dark:bg-red-500/15 ring-2 ring-red-500/20"
+                                    : "border-amber-200 dark:border-amber-500/30 bg-amber-50/60 dark:bg-amber-500/10 hover:border-amber-400"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="font-extrabold text-sm text-zinc-900 dark:text-zinc-50">
+                                    Table {table?.name ?? mo.tableName}
+                                  </span>
+                                  {isSelected ? (
+                                    <span className="w-5 h-5 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0">
+                                      <CheckIcon size={12} />
+                                    </span>
+                                  ) : (
+                                    <span className="text-[11px] font-bold text-zinc-500 dark:text-zinc-400 tabular-nums">
+                                      #{mo.orderNumber}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex items-center justify-between mt-1.5 text-xs">
+                                  <span className="font-semibold text-zinc-600 dark:text-zinc-300 tabular-nums">
+                                    {moQty} item{moQty === 1 ? "" : "s"}
+                                  </span>
+                                  <span className="font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">
+                                    ₹{moTotal}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {mergeableOrders.length === 0 && (
+                    <div className="text-center py-8 text-sm text-zinc-500 dark:text-zinc-400">
+                      No other occupied dine-in tables available to merge right now.
+                    </div>
+                  )}
+
+                  {selectedMergeOrders.length > 0 && (
+                    <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-white/5 border border-zinc-200/80 dark:border-white/10 space-y-3">
+                      <div className="text-xs text-zinc-700 dark:text-zinc-200 leading-relaxed">
+                        Merge{" "}
+                        <span className="font-extrabold">
+                          {selectedMergeOrders.map((o) => `Table ${o.tableName}`).join(", ")}
+                        </span>{" "}
+                        (
+                        <span className="tabular-nums font-bold">
+                          {selectedMergeItemCount} items · ₹{selectedMergeTotal}
+                        </span>
+                        ) into <span className="font-extrabold">{orderTitle}</span>? All selected tables will be
+                        freed and their items &amp; active KOTs will combine onto {orderTitle}.
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedMergeOrderIds([])}
+                          className="px-4 py-2.5 rounded-xl bg-zinc-200/80 dark:bg-white/10 text-zinc-800 dark:text-zinc-100 text-xs font-bold"
+                        >
+                          Clear
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleConfirmMerge}
+                          className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition-colors"
+                        >
+                          <CheckIcon size={15} />
+                          <span>
+                            Confirm Merge ({selectedMergeOrders.length} table
+                            {selectedMergeOrders.length === 1 ? "" : "s"})
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {/* Step 1: Pick Available Target Table */}
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-extrabold text-zinc-600 dark:text-zinc-400">
+                      1. Choose an available table
+                    </div>
+                    {zones.map((zone) => {
+                      const avail = availableTables
+                        .filter((t) => t.zoneId === zone.id)
+                        .sort((a, b) =>
+                          a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })
+                        );
+                      if (avail.length === 0) return null;
+                      return (
+                        <div key={zone.id}>
+                          <div className="flex items-center gap-1.5 mb-1.5">
+                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: zone.color }} />
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                              {zone.name}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            {avail.map((t) => {
+                              const picked = unmergeTargetTableId === t.id;
+                              return (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={() => setUnmergeTargetTableId(t.id)}
+                                  className={`p-2.5 rounded-xl border-2 text-left transition-all ${
+                                    picked
+                                      ? "border-red-600 bg-red-50 dark:bg-red-500/15"
+                                      : "border-emerald-200 dark:border-emerald-500/30 bg-emerald-50/70 dark:bg-emerald-500/10 hover:border-emerald-400"
+                                  }`}
+                                >
+                                  <div className="font-extrabold text-xs text-zinc-900 dark:text-zinc-50">
+                                    {t.name}
+                                  </div>
+                                  <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                    {t.seats} seats
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {availableTables.length === 0 && (
+                      <div className="text-center py-4 text-xs text-zinc-500 dark:text-zinc-400">
+                        No available tables right now.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Step 2: Pick Dishes to Move */}
+                  {availableTables.length > 0 && (
+                    <div className="space-y-2 pt-2 border-t border-zinc-200/80 dark:border-white/10">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-extrabold text-zinc-600 dark:text-zinc-400">
+                          2. Select dishes to move ({unmergePickedCount} picked)
+                        </span>
+                        {unmergePickedCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setUnmergeQtyByItemId({})}
+                            className="font-bold text-zinc-500 dark:text-zinc-400 hover:underline"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                      {unbilledItems.length === 0 ? (
+                        <div className="text-xs text-zinc-500 dark:text-zinc-400 py-3 text-center">
+                          No unbilled items left to move.
+                        </div>
+                      ) : (
+                        <div className="max-h-44 overflow-y-auto divide-y divide-zinc-100 dark:divide-white/10 rounded-2xl border border-zinc-200/80 dark:border-white/10 px-3 bg-zinc-50/50 dark:bg-white/[0.02]">
+                          {unbilledItems.map((item) => {
+                            const picked = Math.min(item.qty, Math.max(0, unmergeQtyByItemId[item.id] ?? 0));
+                            return (
+                              <div key={item.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                                <div className="min-w-0">
+                                  <div className="font-bold text-zinc-900 dark:text-zinc-50 truncate">
+                                    {item.name}
+                                  </div>
+                                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                                    ₹{item.price} · {item.qty} available
+                                  </div>
+                                </div>
+                                <div className="flex items-center border border-zinc-200 dark:border-white/15 rounded-xl overflow-hidden bg-white dark:bg-[#181a20] shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={picked <= 0}
+                                    onClick={() =>
+                                      setUnmergeQtyByItemId((prev) => ({
+                                        ...prev,
+                                        [item.id]: Math.max(0, (prev[item.id] ?? 0) - 1),
+                                      }))
+                                    }
+                                    className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                                    aria-label={`Decrease ${item.name} to move`}
+                                  >
+                                    <MinusIcon size={13} />
+                                  </button>
+                                  <span className="w-8 text-center font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">
+                                    {picked}/{item.qty}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={picked >= item.qty}
+                                    onClick={() =>
+                                      setUnmergeQtyByItemId((prev) => ({
+                                        ...prev,
+                                        [item.id]: Math.min(item.qty, (prev[item.id] ?? 0) + 1),
+                                      }))
+                                    }
+                                    className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                                    aria-label={`Increase ${item.name} to move`}
+                                  >
+                                    <PlusIcon size={13} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {unmergeMovesEverything && (
+                        <div className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 dark:border-amber-500/30 rounded-xl px-3 py-2">
+                          Leave at least 1 item on {orderTitle}, or use Transfer Table to move the entire order.
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={!selectedUnmergeTable || unmergePickedCount === 0 || unmergeMovesEverything}
+                        onClick={handleConfirmUnmerge}
+                        className="w-full py-3 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-40 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                      >
+                        <CheckIcon size={15} />
+                        <span>
+                          {selectedUnmergeTable
+                            ? `Unmerge ${unmergePickedCount} Item${unmergePickedCount === 1 ? "" : "s"} to Table ${selectedUnmergeTable.name}`
+                            : "Select a Table & Items to Unmerge"}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Transfer Table Modal */}
       {showTransferModal && (
-        <div className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden">
-            <div className="px-6 py-4 bg-zinc-900 text-white flex items-center justify-between">
+        <div
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Transfer ${orderTitle}`}
+          onClick={() => setShowTransferModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-[#181a20] rounded-3xl shadow-2xl border border-zinc-200/80 dark:border-white/10 overflow-hidden pos-modal-in"
+          >
+            <div className="px-6 py-4 bg-zinc-900 dark:bg-[#0f1115] dark:border-b dark:border-white/10 text-white flex items-center justify-between">
               <div>
                 <h2 className="text-lg font-extrabold tracking-tight">Transfer {orderTitle}</h2>
                 <p className="text-xs text-zinc-300">Pick an available table to move Order #{order.orderNumber} &amp; active KOTs</p>
@@ -1224,35 +1883,70 @@ function OrderPageInner() {
         </div>
       )}
 
-      {/* Manager PIN Approval Modal for Cancelling Already-Sent KOT Item */}
-      {cancelTargetItem && (
-        <ManagerAuthModal
-          title="Cancel Sent KOT Item"
-          subtitle={`${orderTitle} · Order #${order.orderNumber}`}
-          impactLabel={`Cancel 1× ${cancelTargetItem.name} (₹${cancelTargetItem.price}) already sent to kitchen`}
-          maxQty={Math.max(1, cancelTargetItem.kotSentQty - (cancelTargetItem.billedQty ?? 0))}
-          itemName={cancelTargetItem.name}
-          unitPrice={cancelTargetItem.price}
-          quickReasons={[
-            "Customer changed mind",
-            "Wrong item punched",
-            "Kitchen out of stock",
-            "Long wait time",
-          ]}
-          confirmLabel="Approve & Cancel Item"
-          onConfirm={(reason, pin, qty) => {
-            const res = cancelKotItem(order.id, cancelTargetItem.id, reason, pin, qty);
-            if (res.ok) {
-              flash(
-                `Cancelled ${res.cancelledQty ?? qty}× ${cancelTargetItem.name} (approved by ${res.approvedBy})`,
-                "ok"
-              );
-            }
-            return res;
+      {/* Item Modifiers & Variants Picker Modal */}
+      {modifierTargetItem && (
+        <ModifierModal
+          item={modifierTargetItem}
+          inventory={inventory}
+          onClose={() => setModifierTargetItem(null)}
+          onConfirm={(mods, qty, note) => {
+            addItemToOrder(order.id, modifierTargetItem, mods, qty, note);
+            setModifierTargetItem(null);
           }}
-          onClose={() => setCancelTargetItem(null)}
         />
       )}
+
+      {/* Manager PIN Approval Modal for Cancelling Already-Sent KOT Item */}
+      {cancelTargetItem && (() => {
+        const orderActiveKots = kots.filter((k) => k.orderId === order.id && k.status !== "SERVED");
+        const notStartedCooking =
+          orderActiveKots.length > 0 && orderActiveKots.every((k) => k.status === "NEW");
+        return (
+          <ManagerAuthModal
+            title="Cancel Sent KOT Item"
+            subtitle={`${orderTitle} · Order #${order.orderNumber}`}
+            impactLabel={`Cancel 1× ${cancelTargetItem.name}${cancelTargetItem.modifiers?.length ? ` (${formatModifierSummary(cancelTargetItem.modifiers)})` : ""} (₹${cancelTargetItem.price}) already sent to kitchen`}
+            maxQty={Math.max(1, cancelTargetItem.kotSentQty - (cancelTargetItem.billedQty ?? 0))}
+            itemName={
+              cancelTargetItem.modifiers?.length
+                ? `${cancelTargetItem.name} (${formatModifierSummary(cancelTargetItem.modifiers)})`
+                : cancelTargetItem.name
+            }
+            unitPrice={cancelTargetItem.price}
+            showRestoreStockToggle
+            defaultRestoreStock={notStartedCooking}
+            quickReasons={[
+              "Customer changed mind",
+              "Wrong item punched",
+              "Kitchen out of stock",
+              "Long wait time",
+            ]}
+            confirmLabel="Approve & Cancel Item"
+            onConfirm={(reason, pin, qty, restoreStock) => {
+              const res = cancelKotItem(
+                order.id,
+                cancelTargetItem.id,
+                reason,
+                pin,
+                qty,
+                Boolean(restoreStock)
+              );
+              if (res.ok) {
+                if (res.orderCancelled) {
+                  router.push("/tables");
+                } else {
+                  flash(
+                    `Cancelled ${res.cancelledQty ?? qty}× ${cancelTargetItem.name}${res.stockRestored ? " · Stock restored" : ""} (approved by ${res.approvedBy})`,
+                    "ok"
+                  );
+                }
+              }
+              return res;
+            }}
+            onClose={() => setCancelTargetItem(null)}
+          />
+        );
+      })()}
     </AppShell>
   );
 }

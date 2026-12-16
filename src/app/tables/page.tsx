@@ -10,6 +10,7 @@ import { can } from "@/lib/permissions";
 import { playOrderReadyChime, playWaiterCallBell, unlockAudio } from "@/lib/sound";
 import { calcTotals, useStore } from "@/lib/store";
 import type { DiningTable, OrderChannel, TableStatus, WaiterCallReason, Zone } from "@/lib/types";
+import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 
 const CALL_REASON_TEXT: Record<WaiterCallReason, string> = {
   WAITER: "Calling Waiter",
@@ -75,17 +76,21 @@ export default function TablesPage() {
   const [statusFilter, setStatusFilter] = useState<TableStatus | "ALL">("ALL");
   const [onlineModal, setOnlineModal] = useState<"SWIGGY" | "ZOMATO" | null>(null);
   const [externalId, setExternalId] = useState("");
+  useEscapeKey(onlineModal !== null, () => setOnlineModal(null));
   const [readySoundEnabled, setReadySoundEnabled] = useState(true);
   const seenReadyKotIdsRef = useRef<Set<string> | null>(null);
   const seenCallIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(WAITER_SOUND_KEY);
-      if (saved === "off") setReadySoundEnabled(false);
-    } catch {
-      /* ignore */
-    }
+    const id = setTimeout(() => {
+      try {
+        const saved = localStorage.getItem(WAITER_SOUND_KEY);
+        if (saved === "off") setReadySoundEnabled(false);
+      } catch {
+        /* ignore */
+      }
+    }, 0);
+    return () => clearTimeout(id);
   }, []);
 
   useEffect(() => {
@@ -597,7 +602,10 @@ export default function TablesPage() {
       {/* Swiggy / Zomato Order ID Modal */}
       {onlineModal && (
         <div
-          className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-xs flex items-center justify-center p-4"
+          className={OVERLAY_CLASS}
+          role="dialog"
+          aria-modal="true"
+          aria-label={`New ${onlineModal === "SWIGGY" ? "Swiggy" : "Zomato"} Order`}
           onClick={() => setOnlineModal(null)}
         >
           <form
@@ -607,7 +615,7 @@ export default function TablesPage() {
               setOnlineModal(null);
             }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-3xl p-6 shadow-2xl border border-zinc-200/80 dark:border-white/10 space-y-4"
+            className="w-full max-w-sm bg-white dark:bg-[#181a20] rounded-3xl p-6 shadow-2xl border border-zinc-200/80 dark:border-white/10 space-y-4 pos-modal-in"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-extrabold text-zinc-900 dark:text-white">
