@@ -130,8 +130,9 @@ html.dark .pos-card {
     visibility: visible;
   }
   .thermal-receipt {
-    position: fixed;
-    inset: 0;
+    position: absolute;
+    left: 0;
+    top: 0;
     width: 72mm;
     background: #ffffff;
     color: #000000;

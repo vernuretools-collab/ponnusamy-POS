@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { CheckIcon, ChefHatIcon, CloseIcon, PlusIcon, QrCodeIcon, ShieldUserIcon, StoreIcon } from "@/components/Icons";
+import { Modal, modalBtnPrimary, modalBtnSecondary, modalInput } from "@/components/Modal";
 import {
   getKitchenStations,
   resolveCategoryStationId,
@@ -42,12 +43,22 @@ export default function AdminStaffAndSettingsPage() {
   const kitchenStations = getKitchenStations(settings);
   const multiStationEnabled = Boolean(settings.multiStationKotEnabled);
 
-  // Add Staff form
+  // Add Staff modal
+  const [showAddStaffModal, setShowAddStaffModal] = useState(false);
   const [name, setName] = useState("");
   const [role, setRole] = useState<Role>("WAITER");
   const [pin, setPin] = useState("");
+  const [adminConfirmPin, setAdminConfirmPin] = useState("");
   const [staffError, setStaffError] = useState("");
-  const [showPins, setShowPins] = useState(false);
+  const [savingStaff, setSavingStaff] = useState(false);
+
+  // Toggle Active / Inactive confirmation modal (with Owner PIN for cloud sync)
+  const [togglingStaff, setTogglingStaff] = useState<Staff | null>(null);
+  const [toggleAdminPin, setToggleAdminPin] = useState("");
+  const [toggleError, setToggleError] = useState("");
+
+  // Confirm Delete Kitchen Station modal
+  const [deletingStation, setDeletingStation] = useState<KitchenStation | null>(null);
 
   // Edit Staff modal
   const [editing, setEditing] = useState<Staff | null>(null);
@@ -55,9 +66,11 @@ export default function AdminStaffAndSettingsPage() {
   const [editName, setEditName] = useState("");
   const [editRole, setEditRole] = useState<Role>("WAITER");
   const [editPin, setEditPin] = useState("");
+  const [editAdminPin, setEditAdminPin] = useState("");
   const [editError, setEditError] = useState("");
 
   // Restaurant Bill Settings form
+  const [settingsDirty, setSettingsDirty] = useState(false);
   const [restName, setRestName] = useState(settings.name);
   const [address, setAddress] = useState(settings.address);
   const [phone, setPhone] = useState(settings.phone);
@@ -71,8 +84,9 @@ export default function AdminStaffAndSettingsPage() {
   const [previewQrSvg, setPreviewQrSvg] = useState("");
   const [savedNotice, setSavedNotice] = useState(false);
 
-  // Keep form fields synced when settings hydrate from localStorage / Supabase Realtime
+  // Keep form fields synced when settings hydrate from localStorage / Supabase Realtime (without wiping unsaved edits)
   useEffect(() => {
+    if (settingsDirty) return;
     const id = setTimeout(() => {
       setRestName(settings.name);
       setAddress(settings.address);
@@ -85,7 +99,7 @@ export default function AdminStaffAndSettingsPage() {
       setUpiLockAmount(Boolean(settings.upiLockAmount));
     }, 0);
     return () => clearTimeout(id);
-  }, [settings]);
+  }, [settings, settingsDirty]);
 
   // Allow deep-linking directly to the Restaurant Bill Settings or Kitchen Stations tab
   useEffect(() => {
@@ -131,42 +145,82 @@ export default function AdminStaffAndSettingsPage() {
     };
   }, [upiId, upiPayeeName, restName, sampleBillTotal, upiLockAmount]);
 
-  function handleAddStaff(e: React.FormEvent) {
+  async function handleAddStaff(e: React.FormEvent) {
     e.preventDefault();
-    const res = addStaff({ name, role, pin, active: true });
-    if (!res.ok) {
-      setStaffError(res.error ?? "Could not add staff.");
-      return;
-    }
-    setName("");
-    setPin("");
-    setRole("WAITER");
+    if (savingStaff) return;
+    setSavingStaff(true);
     setStaffError("");
+    try {
+      const res = await addStaff({ name, role, pin, active: true }, adminConfirmPin || undefined);
+      if (!res.ok) {
+        setStaffError(res.error ?? "Could not add staff.");
+        return;
+      }
+      setName("");
+      setPin("");
+      setAdminConfirmPin("");
+      setRole("WAITER");
+      setStaffError("");
+      setShowAddStaffModal(false);
+    } finally {
+      setSavingStaff(false);
+    }
   }
 
   function openEdit(s: Staff) {
     setEditing(s);
     setEditName(s.name);
     setEditRole(s.role);
-    setEditPin(s.pin);
+    setEditPin("");
+    setEditAdminPin("");
     setEditError("");
   }
 
-  function saveEdit(e: React.FormEvent) {
+  async function saveEdit(e: React.FormEvent) {
     e.preventDefault();
-    if (!editing) return;
-    const res = updateStaff(editing.id, { name: editName, role: editRole, pin: editPin });
-    if (!res.ok) {
-      setEditError(res.error ?? "Could not update staff.");
-      return;
+    if (!editing || savingStaff) return;
+    setSavingStaff(true);
+    setEditError("");
+    try {
+      const patch: Partial<Omit<Staff, "id">> = { name: editName, role: editRole };
+      if (editPin.trim()) patch.pin = editPin.trim();
+      const res = await updateStaff(editing.id, patch, editAdminPin || undefined);
+      if (!res.ok) {
+        setEditError(res.error ?? "Could not update staff.");
+        return;
+      }
+      setEditing(null);
+    } finally {
+      setSavingStaff(false);
     }
-    setEditing(null);
   }
 
   function toggleActive(s: Staff) {
-    const res = updateStaff(s.id, { active: !s.active });
-    if (!res.ok) setStaffError(res.error ?? "Cannot update status.");
-    else setStaffError("");
+    setTogglingStaff(s);
+    setToggleAdminPin("");
+    setToggleError("");
+  }
+
+  async function confirmToggleActive(e: React.FormEvent) {
+    e.preventDefault();
+    if (!togglingStaff || savingStaff) return;
+    setSavingStaff(true);
+    setToggleError("");
+    try {
+      const res = await updateStaff(
+        togglingStaff.id,
+        { active: !togglingStaff.active },
+        toggleAdminPin || undefined
+      );
+      if (!res.ok) {
+        setToggleError(res.error ?? "Cannot update status.");
+        return;
+      }
+      setTogglingStaff(null);
+      setToggleAdminPin("");
+    } finally {
+      setSavingStaff(false);
+    }
   }
 
   function saveSettings(e: React.FormEvent) {
@@ -189,17 +243,33 @@ export default function AdminStaffAndSettingsPage() {
       upiPayeeName: upiPayeeName.trim(),
       upiLockAmount,
     });
+    setSettingsDirty(false);
     setSavedNotice(true);
     setTimeout(() => setSavedNotice(false), 2500);
   }
 
   return (
     <AppShell requiredPerm="MANAGE_STAFF">
-      <div className="mb-5">
-        <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Staff PINs &amp; Bill Settings</h1>
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          Manage staff access PINs and update the restaurant details printed on every 80mm bill.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Staff PINs &amp; Bill Settings</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+            Manage staff access PINs and update the restaurant details printed on every 80mm bill.
+          </p>
+        </div>
+        {tab === "STAFF" && (
+          <button
+            type="button"
+            onClick={() => {
+              setStaffError("");
+              setShowAddStaffModal(true);
+            }}
+            className="min-h-11 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs transition-all"
+          >
+            <PlusIcon size={15} />
+            <span>Add Staff Member</span>
+          </button>
+        )}
       </div>
 
       {/* Tabs */}
@@ -248,59 +318,100 @@ export default function AdminStaffAndSettingsPage() {
       {/* TAB 1: STAFF & PINS */}
       {tab === "STAFF" && (
         <div className="space-y-5">
-          {/* Add Staff Form */}
-          <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
-            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-50 mb-3">Add Staff Member</h2>
-            <form onSubmit={handleAddStaff} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Staff name (e.g. Karthik)"
-                className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
-              />
-              <select
-                value={role}
-                onChange={(e) => setRole(e.target.value as Role)}
-                className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20]"
-              >
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABEL[r]}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={4}
-                value={pin}
-                onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
-                placeholder="4-digit PIN (e.g. 6666)"
-                className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold flex items-center justify-center gap-1.5"
-              >
-                <PlusIcon size={15} />
-                <span>Add Staff</span>
-              </button>
+          {/* Production Default-PIN Security Warning */}
+          {staff.some((s) => s.active && s.isDemoPin) && (
+            <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 text-amber-950 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-extrabold">Security Notice:</span> One or more active staff accounts still use a starter demo PIN (1111–5555). Tap <span className="font-bold">Edit</span> to set unique real 4-digit PINs before production service.
+              </div>
+            </div>
+          )}
+
+          {/* Add Staff Modal */}
+          <Modal
+            open={showAddStaffModal}
+            onClose={() => setShowAddStaffModal(false)}
+            title="Add Staff Member"
+            description="Create a staff account with a unique 4-digit login PIN."
+            size="sm"
+          >
+            <form onSubmit={handleAddStaff} autoComplete="off" className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Staff Name</label>
+                <input
+                  type="text"
+                  name="pos_staff_name"
+                  autoComplete="off"
+                  autoFocus
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="e.g. Karthik"
+                  className={modalInput}
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Role</label>
+                <select
+                  value={role}
+                  onChange={(e) => setRole(e.target.value as Role)}
+                  className={modalInput}
+                >
+                  {ROLES.map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABEL[r]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">New 4-Digit PIN</label>
+                  <input
+                    type="password"
+                    name="pos_new_staff_pin"
+                    autoComplete="new-password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="••••"
+                    className={modalInput}
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Owner PIN (cloud)</label>
+                  <input
+                    type="password"
+                    name="pos_owner_confirm_pin"
+                    autoComplete="new-password"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={adminConfirmPin}
+                    onChange={(e) => setAdminConfirmPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    placeholder="Confirm PIN"
+                    className={modalInput}
+                  />
+                </div>
+              </div>
+              {staffError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{staffError}</p>}
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowAddStaffModal(false)} className={modalBtnSecondary}>
+                  Cancel
+                </button>
+                <button type="submit" className={modalBtnPrimary}>
+                  + Add Staff
+                </button>
+              </div>
             </form>
-            {staffError && <p className="text-xs font-semibold text-red-600 mt-2">{staffError}</p>}
-          </section>
+          </Modal>
 
           {/* Staff List */}
           <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-50">All Staff Accounts</h2>
-              <button
-                type="button"
-                onClick={() => setShowPins((v) => !v)}
-                className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-700 dark:text-zinc-200"
-              >
-                {showPins ? "Hide PINs" : "Show PINs"}
-              </button>
+              <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                PINs are encrypted &amp; hidden for security
+              </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -316,25 +427,32 @@ export default function AdminStaffAndSettingsPage() {
                       <div className="font-extrabold text-zinc-900 dark:text-zinc-50">{s.name}</div>
                       <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">{ROLE_LABEL[s.role]}</div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-zinc-50 text-xs font-extrabold tracking-widest">
-                      {showPins ? s.pin : "••••"}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {s.isDemoPin && s.active && (
+                        <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300 text-[10px] font-extrabold uppercase">
+                          Demo PIN
+                        </span>
+                      )}
+                      <span className="px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-white/10 text-zinc-900 dark:text-zinc-50 text-xs font-extrabold tracking-widest">
+                        ••••
+                      </span>
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 pt-2 border-t border-zinc-100 dark:border-white/10">
                     <button
                       type="button"
                       onClick={() => openEdit(s)}
-                      className="px-3 py-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-800 dark:text-zinc-100"
+                      className="px-3 py-1.5 min-h-9 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-800 dark:text-zinc-100"
                     >
-                      Edit
+                      Edit / Rotate PIN
                     </button>
                     <button
                       type="button"
                       onClick={() => toggleActive(s)}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold ml-auto ${
+                      className={`px-3 py-1.5 min-h-9 rounded-lg text-xs font-bold ml-auto ${
                         s.active
-                          ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200"
+                          ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-500/30"
                           : "bg-zinc-200 dark:bg-white/15 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-300 dark:hover:bg-white/25"
                       }`}
                     >
@@ -353,6 +471,7 @@ export default function AdminStaffAndSettingsPage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
           <form
             onSubmit={saveSettings}
+            onChange={() => setSettingsDirty(true)}
             className="lg:col-span-7 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-6 shadow-xs space-y-4"
           >
             <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50">Bill Header &amp; Tax Details</h2>
@@ -705,11 +824,8 @@ export default function AdminStaffAndSettingsPage() {
                         {!st.builtIn && (
                           <button
                             type="button"
-                            onClick={() => {
-                              const res = deleteKitchenStation(st.id);
-                              if (!res.ok) setStationError(res.error ?? "Could not delete station.");
-                            }}
-                            className="px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 text-xs font-bold text-red-700 dark:text-red-300"
+                            onClick={() => setDeletingStation(st)}
+                            className="px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-xs font-bold text-red-700 dark:text-red-300"
                           >
                             Delete
                           </button>
@@ -805,7 +921,7 @@ export default function AdminStaffAndSettingsPage() {
               <button
                 type="button"
                 onClick={() => setEditingStation(null)}
-                className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400"
+                className="w-11 h-11 rounded-full bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />
@@ -827,8 +943,9 @@ export default function AdminStaffAndSettingsPage() {
                   <button
                     key={c}
                     type="button"
+                    aria-label={`Select color ${c}`}
                     onClick={() => setEditStationColor(c)}
-                    className={`w-7 h-7 rounded-full border-2 transition ${
+                    className={`w-8 h-8 rounded-full border-2 transition ${
                       editStationColor === c
                         ? "border-zinc-900 dark:border-white scale-110"
                         : "border-transparent"
@@ -866,6 +983,7 @@ export default function AdminStaffAndSettingsPage() {
         >
           <form
             onSubmit={saveEdit}
+            autoComplete="off"
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 rounded-3xl p-6 shadow-2xl space-y-3 pos-modal-in"
           >
@@ -874,7 +992,7 @@ export default function AdminStaffAndSettingsPage() {
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="w-8 h-8 rounded-full bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400"
+                className="w-11 h-11 rounded-full bg-zinc-100 dark:bg-white/10 flex items-center justify-center text-zinc-600 dark:text-zinc-400"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />
@@ -904,32 +1022,126 @@ export default function AdminStaffAndSettingsPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">4-Digit PIN</label>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">
+                New 4-Digit PIN <span className="font-normal text-zinc-400">(leave blank to keep current)</span>
+              </label>
               <input
-                type="text"
+                type="password"
+                name="pos_edit_staff_pin"
+                autoComplete="new-password"
                 inputMode="numeric"
                 maxLength={4}
                 value={editPin}
                 onChange={(e) => setEditPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                placeholder="••••"
                 className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
               />
             </div>
-            {editError && <p className="text-xs font-semibold text-red-600">{editError}</p>}
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">
+                Owner/Admin PIN <span className="font-normal text-zinc-400">(for cloud sync)</span>
+              </label>
+              <input
+                type="password"
+                name="pos_edit_owner_pin"
+                autoComplete="new-password"
+                inputMode="numeric"
+                maxLength={4}
+                value={editAdminPin}
+                onChange={(e) => setEditAdminPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                placeholder="Confirm Owner PIN"
+                className="w-full px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
+              />
+            </div>
+            {editError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{editError}</p>}
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-sm font-bold text-zinc-700 dark:text-zinc-200"
+                className="min-h-11 px-4 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 text-sm font-bold text-zinc-700 dark:text-zinc-200"
               >
                 Cancel
               </button>
-              <button type="submit" className="px-4 py-2 rounded-xl bg-red-700 text-white text-sm font-bold">
-                Save
+              <button type="submit" disabled={savingStaff} className="min-h-11 px-4 py-2 rounded-xl bg-red-700 disabled:opacity-50 text-white text-sm font-bold">
+                {savingStaff ? "Saving..." : "Save"}
               </button>
             </div>
           </form>
         </div>
       )}
+
+      {/* Toggle Staff Active/Inactive Modal */}
+      <Modal
+        open={togglingStaff !== null}
+        onClose={() => setTogglingStaff(null)}
+        title={togglingStaff?.active ? "Deactivate Staff Account" : "Reactivate Staff Account"}
+        description={
+          togglingStaff
+            ? `${togglingStaff.active ? "Disable" : "Re-enable"} POS login for ${togglingStaff.name} (${ROLE_LABEL[togglingStaff.role]}).`
+            : undefined
+        }
+        size="sm"
+      >
+        <form onSubmit={confirmToggleActive} autoComplete="off" className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">
+              Owner / Admin PIN <span className="font-normal text-zinc-400">(required for cloud sync)</span>
+            </label>
+            <input
+              type="password"
+              name="pos_toggle_owner_pin"
+              autoComplete="new-password"
+              autoFocus
+              inputMode="numeric"
+              maxLength={4}
+              value={toggleAdminPin}
+              onChange={(e) => setToggleAdminPin(e.target.value.replace(/\D/g, "").slice(0, 4))}
+              placeholder="Confirm 4-digit Owner PIN"
+              className={modalInput}
+            />
+          </div>
+          {toggleError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{toggleError}</p>}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setTogglingStaff(null)} className={modalBtnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" disabled={savingStaff} className={modalBtnPrimary}>
+              {savingStaff ? "Saving..." : togglingStaff?.active ? "Deactivate" : "Reactivate"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Confirm Delete Kitchen Station Modal */}
+      <Modal
+        open={deletingStation !== null}
+        onClose={() => setDeletingStation(null)}
+        title="Delete Kitchen Station"
+        description={
+          deletingStation
+            ? `Remove "${deletingStation.name}"? Mapped categories will fall back to the main kitchen.`
+            : undefined
+        }
+        size="sm"
+      >
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={() => setDeletingStation(null)} className={modalBtnSecondary}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (!deletingStation) return;
+              const res = deleteKitchenStation(deletingStation.id);
+              if (!res.ok) setStationError(res.error ?? "Could not delete station.");
+              setDeletingStation(null);
+            }}
+            className={modalBtnPrimary}
+          >
+            Delete Station
+          </button>
+        </div>
+      </Modal>
     </AppShell>
   );
 }

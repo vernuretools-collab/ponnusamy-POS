@@ -358,7 +358,7 @@ export const SEED_RECIPES: Record<string, RecipeLine[]> = {
   "m-muttonbiryani": [{ inventoryItemId: "inv-mutton", qtyPerDish: 0.2 }, { inventoryItemId: "inv-rice", qtyPerDish: 0.18 }, { inventoryItemId: "inv-ghee", qtyPerDish: 0.02 }],
   "m-fishfry": [{ inventoryItemId: "inv-fish", qtyPerDish: 0.18 }, { inventoryItemId: "inv-oil", qtyPerDish: 0.05 }],
   "m-parotta": [{ inventoryItemId: "inv-maida", qtyPerDish: 0.16 }, { inventoryItemId: "inv-oil", qtyPerDish: 0.03 }],
-  "m-kothu": [{ inventoryItemId: "inv-maida", qtyPerDish: 0.16 }, { inventoryItemId: "inv-chicken", qtyPerDish: 0.12 }],
+  "m-kothu": [{ inventoryItemId: "inv-maida", qtyPerDish: 0.16 }, { inventoryItemId: "inv-chicken", qtyPerDish: 0.12 }, { inventoryItemId: "inv-oil", qtyPerDish: 0.03 }],
   "m-coffee": [{ inventoryItemId: "inv-milk", qtyPerDish: 0.12 }, { inventoryItemId: "inv-coffee", qtyPerDish: 0.015 }],
   "m-tea": [{ inventoryItemId: "inv-milk", qtyPerDish: 0.12 }],
 };

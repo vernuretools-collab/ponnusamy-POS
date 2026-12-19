@@ -1,18 +1,19 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BackspaceIcon, BookOpenIcon, CloseIcon } from "@/components/Icons";
 import { homeFor } from "@/lib/permissions";
 import { useStore } from "@/lib/store";
-import { ROLE_LABEL } from "@/lib/types";
 import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 
 export default function PinLoginPage() {
-  const { ready, currentStaff, staff, tables, settings, login } = useStore();
+  const { ready, currentStaff, tables, settings, loginWithPin } = useStore();
   const router = useRouter();
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
+  const [verifying, setVerifying] = useState(false);
+  const verifyingRef = useRef(false);
   const [showTablePicker, setShowTablePicker] = useState(false);
   useEscapeKey(showTablePicker, () => setShowTablePicker(false));
 
@@ -27,24 +28,61 @@ export default function PinLoginPage() {
     }
   }, [ready, currentStaff, router]);
 
-  function submitPin(nextPin: string) {
-    const matched = login(nextPin);
-    if (matched) {
-      setError("");
-      router.replace(homeFor(matched.role));
-    } else {
-      setError("Invalid PIN. Try again.");
+  // Reset PIN state whenever the Lock screen is entered/reactivated (Next.js cacheComponents / Activity or bfcache)
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const resetLockState = () => {
+      verifyingRef.current = false;
+      setVerifying(false);
       setPin("");
+      setError("");
+      setShowTablePicker(false);
+    };
+
+    if (!currentStaff) {
+      timerId = setTimeout(resetLockState, 0);
+    }
+
+    const handlePageShow = () => {
+      resetLockState();
+    };
+    window.addEventListener("pageshow", handlePageShow);
+
+    return () => {
+      if (timerId !== null) clearTimeout(timerId);
+      window.removeEventListener("pageshow", handlePageShow);
+      verifyingRef.current = false;
+    };
+  }, [currentStaff]);
+
+  async function submitPin(nextPin: string) {
+    if (verifyingRef.current) return;
+    verifyingRef.current = true;
+    setVerifying(true);
+    try {
+      const res = await loginWithPin(nextPin);
+      if (res.ok && res.staff) {
+        setError("");
+        setPin("");
+        router.replace(homeFor(res.staff.role));
+      } else {
+        setError(res.error ?? "Invalid PIN. Try again.");
+        setPin("");
+      }
+    } finally {
+      verifyingRef.current = false;
+      setVerifying(false);
     }
   }
 
   function pressDigit(digit: string) {
-    if (pin.length >= 4) return;
+    if (verifyingRef.current || verifying) return;
     setError("");
-    const next = pin + digit;
+    const base = pin.length >= 4 ? "" : pin;
+    const next = base + digit;
     setPin(next);
     if (next.length === 4) {
-      submitPin(next);
+      void submitPin(next);
     }
   }
 
@@ -124,36 +162,16 @@ export default function PinLoginPage() {
           </div>
         </div>
 
-        {/* Quick Demo PINs */}
+        {/* Footer — Customer Table Menu Launcher (Staff PINs are never exposed on-screen) */}
         <div className="bg-zinc-50/90 dark:bg-[#14161b] border-t border-zinc-200/70 dark:border-white/10 px-5 py-4">
-          <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 mb-2.5">
-            Quick Staff Login
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {staff
-              .filter((s) => s.active)
-              .map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => submitPin(s.pin)}
-                  className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-white/5 border border-zinc-200/90 dark:border-white/10 hover:border-red-300 dark:hover:border-red-500/40 hover:bg-red-50/50 dark:hover:bg-red-500/10 active:scale-[0.97] text-xs text-zinc-700 dark:text-zinc-200 font-semibold shadow-2xs transition-all flex items-center gap-1.5"
-                >
-                  <span className="font-extrabold text-red-700 dark:text-red-400 tabular-nums">{s.pin}</span>
-                  <span className="text-zinc-500 dark:text-zinc-400">{ROLE_LABEL[s.role].split(" ")[0]}</span>
-                </button>
-              ))}
-          </div>
-          <div className="mt-3 pt-3 border-t border-zinc-200/80 dark:border-white/10">
-            <button
-              type="button"
-              onClick={() => setShowTablePicker(true)}
-              className="w-full py-2.5 px-3 rounded-xl bg-white dark:bg-white/5 border border-zinc-200/90 dark:border-white/10 hover:border-red-300 dark:hover:border-red-500/40 hover:bg-red-50/50 dark:hover:bg-red-500/10 active:scale-[0.98] text-xs font-extrabold text-zinc-800 dark:text-zinc-100 flex items-center justify-center gap-2 shadow-2xs transition-all"
-            >
-              <BookOpenIcon size={15} className="text-red-700 dark:text-red-400" />
-              <span>Open Customer Table Menu (No PIN)</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowTablePicker(true)}
+            className="w-full min-h-11 py-2.5 px-3 rounded-xl bg-white dark:bg-white/5 border border-zinc-200/90 dark:border-white/10 hover:border-red-300 dark:hover:border-red-500/40 hover:bg-red-50/50 dark:hover:bg-red-500/10 active:scale-[0.98] text-xs font-extrabold text-zinc-800 dark:text-zinc-100 flex items-center justify-center gap-2 shadow-2xs transition-all"
+          >
+            <BookOpenIcon size={15} className="text-red-700 dark:text-red-400" />
+            <span>Open Customer Table Menu (No PIN)</span>
+          </button>
         </div>
       </div>
 
@@ -178,7 +196,7 @@ export default function PinLoginPage() {
               <button
                 type="button"
                 onClick={() => setShowTablePicker(false)}
-                className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
+                className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />

@@ -5,21 +5,31 @@ import { useEscapeKey } from "@/lib/useEscapeKey";
 import { DishImage } from "./DishImage";
 import { CloseIcon, MinusIcon, PlusIcon, VegBadge } from "./Icons";
 import {
+  calcEffectiveRecipeLines,
   calcUnitPriceWithModifiers,
   formatChefQty,
   getDefaultModifiers,
   sortModifiersForDisplay,
 } from "@/lib/modifiers";
-import type { InventoryItem, MenuItem, ModifierGroup, ModifierOption, SelectedModifier } from "@/lib/types";
+import type {
+  InventoryItem,
+  MenuItem,
+  ModifierGroup,
+  ModifierOption,
+  RecipeLine,
+  SelectedModifier,
+} from "@/lib/types";
 
 interface ModifierModalProps {
   item: MenuItem;
   inventory: InventoryItem[];
+  baseRecipe?: RecipeLine[];
+  pendingUsage?: Record<string, number>;
   onClose: () => void;
   onConfirm: (modifiers: SelectedModifier[], qty: number, note: string) => void;
 }
 
-export function ModifierModal({ item, inventory, onClose, onConfirm }: ModifierModalProps) {
+export function ModifierModal({ item, inventory, baseRecipe = [], pendingUsage = {}, onClose, onConfirm }: ModifierModalProps) {
   const groups = useMemo(
     () => (item.modifierGroups ?? []).filter((g) => g.options.length > 0),
     [item.modifierGroups]
@@ -74,6 +84,20 @@ export function ModifierModal({ item, inventory, onClose, onConfirm }: ModifierM
     for (const g of groups) {
       if (g.required && !selected.some((s) => s.groupId === g.id)) {
         setError(`Please select an option for ${g.name}.`);
+        return;
+      }
+    }
+    // Validate combined base recipe (scaled by portion multiplier) + paid add-on ingredients against remaining live stock
+    const effectiveLines = calcEffectiveRecipeLines(baseRecipe, selected);
+    for (const line of effectiveLines) {
+      const inv = invById.get(line.inventoryItemId);
+      if (!inv) continue;
+      const available = Math.max(0, Number((inv.currentStock - (pendingUsage[inv.id] ?? 0)).toFixed(4)));
+      const needed = Number((line.qtyPerDish * qty).toFixed(4));
+      if (available + 1e-9 < needed) {
+        setError(
+          `Not enough ${inv.name} for this selection (need ${needed} ${inv.unit}, available ${available} ${inv.unit}).`
+        );
         return;
       }
     }
@@ -137,6 +161,18 @@ export function ModifierModal({ item, inventory, onClose, onConfirm }: ModifierM
                 {group.options.map((opt) => {
                   const active = isSelected(group.id, opt.id);
                   const extraInv = opt.extraRecipe ? invById.get(opt.extraRecipe.inventoryItemId) : undefined;
+                  const baseNeedForInv = extraInv
+                    ? calcEffectiveRecipeLines(baseRecipe, selected.filter((s) => s.optionId !== opt.id))
+                        .filter((l) => l.inventoryItemId === extraInv.id)
+                        .reduce((sum, l) => sum + l.qtyPerDish, 0)
+                    : 0;
+                  const addOnOutOfStock = Boolean(
+                    extraInv &&
+                      opt.extraRecipe &&
+                      opt.extraRecipe.qtyPerDish > 0 &&
+                      Math.max(0, extraInv.currentStock - (pendingUsage[extraInv.id] ?? 0)) + 1e-9 <
+                        (baseNeedForInv + opt.extraRecipe.qtyPerDish) * qty
+                  );
                   const deltaLabel =
                     opt.priceDelta === 0
                       ? group.kind === "PORTION"
@@ -150,18 +186,25 @@ export function ModifierModal({ item, inventory, onClose, onConfirm }: ModifierM
                     <button
                       key={opt.id}
                       type="button"
+                      disabled={addOnOutOfStock && !active}
                       onClick={() => toggleOption(group, opt)}
                       className={`min-h-12 px-3.5 py-2.5 rounded-2xl border text-left transition-all flex items-center justify-between gap-2 ${
-                        active
-                          ? "border-red-600 bg-red-50/90 dark:bg-red-950/40 dark:border-red-500 ring-1 ring-red-600/30"
-                          : "border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-800/40 hover:border-zinc-300 dark:hover:border-zinc-700"
+                        addOnOutOfStock && !active
+                          ? "opacity-50 cursor-not-allowed border-zinc-200 dark:border-zinc-800 bg-zinc-100/80 dark:bg-zinc-800/30"
+                          : active
+                            ? "border-red-600 bg-red-50/90 dark:bg-red-950/40 dark:border-red-500 ring-1 ring-red-600/30"
+                            : "border-zinc-200 dark:border-zinc-800 bg-zinc-50/60 dark:bg-zinc-800/40 hover:border-zinc-300 dark:hover:border-zinc-700"
                       }`}
                     >
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 leading-tight">
                           {opt.name}
                         </div>
-                        {opt.recipeMultiplier && opt.recipeMultiplier !== 1 ? (
+                        {addOnOutOfStock && extraInv ? (
+                          <div className="text-[11px] font-bold text-red-600 dark:text-red-400 mt-0.5">
+                            Out of Stock (No {extraInv.name})
+                          </div>
+                        ) : opt.recipeMultiplier && opt.recipeMultiplier !== 1 ? (
                           <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 tabular-nums">
                             {Math.round(opt.recipeMultiplier * 100)}% kitchen portion
                           </div>
@@ -173,12 +216,14 @@ export function ModifierModal({ item, inventory, onClose, onConfirm }: ModifierM
                       </div>
                       <span
                         className={`text-xs font-bold shrink-0 tabular-nums px-2 py-0.5 rounded-lg ${
-                          active
-                            ? "bg-red-600 text-white"
-                            : "bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700"
+                          addOnOutOfStock && !active
+                            ? "bg-red-100 dark:bg-red-950/60 text-red-700 dark:text-red-300"
+                            : active
+                              ? "bg-red-600 text-white"
+                              : "bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border border-zinc-200 dark:border-zinc-700"
                         }`}
                       >
-                        {deltaLabel}
+                        {addOnOutOfStock && !active ? "Out" : deltaLabel}
                       </span>
                     </button>
                   );

@@ -1,9 +1,10 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangleIcon, CheckIcon, CloseIcon, PrinterIcon, ReceiptIcon } from "@/components/Icons";
 import { calcExpectedCashInDrawer, isSameLocalDay } from "@/lib/expenses";
 import { escapeHtml, printThermalHtml } from "@/lib/print";
+import { getSupabaseClient } from "@/lib/supabase";
 import type { Bill, Expense, Order, OrderChannel, PaymentMethod, RestaurantSettings } from "@/lib/types";
 import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 
@@ -75,9 +76,68 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
   const [note, setNote] = useState("");
   const [history, setHistory] = useState<ZReportRecord[]>(readInitialHistory);
   const [savedRecord, setSavedRecord] = useState<ZReportRecord | null>(null);
+  const [countError, setCountError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [cloudSyncNote, setCloudSyncNote] = useState<string | null>(null);
   const savingRef = useRef(false);
   useEscapeKey(true, onClose);
+
+  // Hydrate Z-Report history via authenticated server API (merging with any offline local records)
+  useEffect(() => {
+    let active = true;
+    const client = getSupabaseClient();
+    if (!client) return;
+    void (async () => {
+      try {
+        const res = await fetch("/api/pos/z-reports", { credentials: "same-origin" });
+        if (!active || !res.ok) return;
+        const json = (await res.json()) as { ok?: boolean; data?: Record<string, unknown>[] };
+        const data = json?.data;
+        if (!active || !Array.isArray(data)) return;
+        const remote: ZReportRecord[] = data.map((row: Record<string, unknown>) => ({
+          id: String(row.id),
+          closedAt: String(row.closed_at),
+          closedBy: String(row.closed_by ?? "Manager"),
+          totalBills: Number(row.total_bills ?? 0),
+          grossSubtotal: row.gross_subtotal != null ? Number(row.gross_subtotal) : undefined,
+          totalRevenue: Number(row.total_revenue ?? 0),
+          cashSales: Number(row.cash_sales ?? 0),
+          upiSales: Number(row.upi_sales ?? 0),
+          cardSales: Number(row.card_sales ?? 0),
+          channelTotals: row.channel_totals as Record<OrderChannel, number> | undefined,
+          totalGst: Number(row.total_gst ?? 0),
+          totalDiscount: Number(row.total_discount ?? 0),
+          voidedBillsCount: row.voided_bills_count != null ? Number(row.voided_bills_count) : undefined,
+          voidedBillsTotal: row.voided_bills_total != null ? Number(row.voided_bills_total) : undefined,
+          openingFloat: Number(row.opening_float ?? 0),
+          cashPayouts: row.cash_payouts != null ? Number(row.cash_payouts) : undefined,
+          expectedCash: Number(row.expected_cash ?? 0),
+          countedCash: Number(row.counted_cash ?? 0),
+          variance: Number(row.variance ?? 0),
+          note: row.note ? String(row.note) : undefined,
+        }));
+        setHistory((prev) => {
+          const byId = new Map<string, ZReportRecord>();
+          for (const r of remote) byId.set(r.id, r);
+          for (const l of prev) if (!byId.has(l.id)) byId.set(l.id, l);
+          const merged = [...byId.values()]
+            .sort((a, b) => new Date(b.closedAt).getTime() - new Date(a.closedAt).getTime())
+            .slice(0, 30);
+          try {
+            localStorage.setItem(Z_HISTORY_KEY, JSON.stringify(merged));
+          } catch {
+            /* ignore */
+          }
+          return merged;
+        });
+      } catch {
+        /* stay on local cache offline */
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const today = new Date();
   const todayAllBills = bills.filter((b) => isSameLocalDay(b.paidAt, today));
@@ -148,8 +208,14 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
     };
   }
 
-  function handleSaveClose() {
+  async function handleSaveClose() {
     if (savingRef.current) return;
+    if (!hasCounted) {
+      setCountError("Enter the actual cash counted in the drawer before saving.");
+      return;
+    }
+    setCountError("");
+    setCloudSyncNote(null);
     savingRef.current = true;
     setIsSaving(true);
     try {
@@ -163,6 +229,20 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
       } catch {
         /* ignore */
       }
+      const client = getSupabaseClient();
+      if (client) {
+        try {
+          const res = await fetch("/api/pos/z-reports", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify(rec),
+          });
+          setCloudSyncNote(res.ok ? "Synced to Supabase cloud." : "Saved locally (cloud sync pending).");
+        } catch {
+          setCloudSyncNote("Saved locally (cloud sync pending).");
+        }
+      }
     } finally {
       setTimeout(() => {
         savingRef.current = false;
@@ -171,7 +251,7 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
     }
   }
 
-  function handlePrint(rec: ZReportRecord) {
+  function handlePrint(rec: ZReportRecord, isCounted = true) {
     const closedDate = new Date(rec.closedAt);
     const dateStr = closedDate.toLocaleString("en-IN");
     const printGrossSubtotal =
@@ -186,8 +266,10 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
       <div class="row"><span>Zomato</span><span>Rs.${rec.channelTotals.ZOMATO}</span></div>
       `
       : "";
-    const varianceStr =
-      rec.variance === 0
+    const countedCashStr = isCounted ? `Rs.${rec.countedCash}` : "NOT COUNTED";
+    const varianceStr = !isCounted
+      ? "PENDING COUNT"
+      : rec.variance === 0
         ? "EXACT MATCH (Rs.0)"
         : rec.variance > 0
           ? `EXCESS (+Rs.${rec.variance})`
@@ -218,7 +300,7 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
       <div class="row"><span>+ Cash Sales</span><span>Rs.${rec.cashSales}</span></div>
       ${(rec.cashPayouts ?? 0) > 0 ? `<div class="row"><span>- Cash Payouts (Expenses)</span><span>-Rs.${rec.cashPayouts}</span></div>` : ""}
       <div class="row bold"><span>Expected Cash</span><span>Rs.${rec.expectedCash}</span></div>
-      <div class="row bold"><span>Counted Cash</span><span>Rs.${rec.countedCash}</span></div>
+      <div class="row bold"><span>Counted Cash</span><span>${escapeHtml(countedCashStr)}</span></div>
       <div class="row bold"><span>Variance</span><span>${escapeHtml(varianceStr)}</span></div>
       ${rec.note ? `<div class="note" style="margin-top:4px;">Note: ${escapeHtml(rec.note)}</div>` : ""}
       <div class="divider"></div>
@@ -259,7 +341,7 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+            className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
             aria-label="Close Z-Report"
           >
             <CloseIcon size={16} />
@@ -382,18 +464,22 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
               </div>
               <span
                 className={`px-3 py-1 rounded-full text-xs font-extrabold tabular-nums ${
-                  variance === 0
-                    ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300"
-                    : variance > 0
-                      ? "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300"
-                      : "bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300"
+                  !hasCounted
+                    ? "bg-zinc-200 dark:bg-white/10 text-zinc-700 dark:text-zinc-300"
+                    : variance === 0
+                      ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300"
+                      : variance > 0
+                        ? "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                        : "bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300"
                 }`}
               >
-                {variance === 0
-                  ? "Exact Match (₹0)"
-                  : variance > 0
-                    ? `Excess +₹${variance.toLocaleString("en-IN")}`
-                    : `Shortage -₹${Math.abs(variance).toLocaleString("en-IN")}`}
+                {!hasCounted
+                  ? "Enter cash count"
+                  : variance === 0
+                    ? "Exact Match (₹0)"
+                    : variance > 0
+                      ? `Excess +₹${variance.toLocaleString("en-IN")}`
+                      : `Shortage -₹${Math.abs(variance).toLocaleString("en-IN")}`}
               </span>
             </div>
 
@@ -409,7 +495,10 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
           {savedRecord && (
             <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 border border-emerald-200 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
               <CheckIcon size={16} />
-              <span>Day-End Z-Report saved for {new Date(savedRecord.closedAt).toLocaleTimeString("en-IN")}.</span>
+              <span>
+                Day-End Z-Report saved for {new Date(savedRecord.closedAt).toLocaleTimeString("en-IN")}.
+                {cloudSyncNote ? ` ${cloudSyncNote}` : ""}
+              </span>
             </div>
           )}
 
@@ -446,11 +535,11 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
                       <button
                         type="button"
                         onClick={() => handlePrint(rec)}
-                        className="p-1.5 rounded-lg bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 hover:bg-zinc-100 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 transition-colors"
+                        className="min-w-10 min-h-10 p-2 rounded-lg bg-white dark:bg-[#181a20] border border-zinc-200 dark:border-white/10 hover:bg-zinc-100 dark:hover:bg-white/10 text-zinc-700 dark:text-zinc-200 transition-colors flex items-center justify-center"
                         title="Reprint this Z-Report"
                         aria-label="Reprint Z-Report"
                       >
-                        <PrinterIcon size={13} />
+                        <PrinterIcon size={14} />
                       </button>
                     </div>
                   </div>
@@ -461,25 +550,33 @@ function ZReportModalInner({ bills, orders = [], expenses = [], settings, staffN
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-4 bg-zinc-50 dark:bg-[#14161b] border-t border-zinc-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => handlePrint(savedRecord ?? buildRecord())}
-            className="px-4 py-2.5 rounded-xl bg-white dark:bg-white/10 hover:bg-zinc-100 dark:hover:bg-white/15 border border-zinc-200 dark:border-white/10 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-colors"
-          >
-            <PrinterIcon size={15} />
-            <span>Print 80mm Z-Report</span>
-          </button>
+        <div className="px-5 py-4 bg-zinc-50 dark:bg-[#14161b] border-t border-zinc-200/80 dark:border-white/10 space-y-2">
+          {countError && (
+            <p className="text-xs font-bold text-red-600 dark:text-red-400">{countError}</p>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              disabled={!hasCounted}
+              onClick={() => handlePrint(buildRecord(), hasCounted)}
+              title={!hasCounted ? "Enter actual cash counted in the drawer to print" : undefined}
+              className="px-4 py-2.5 min-h-11 rounded-xl bg-white dark:bg-white/10 hover:bg-zinc-100 dark:hover:bg-white/15 disabled:opacity-50 border border-zinc-200 dark:border-white/10 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-bold flex items-center gap-1.5 transition-colors"
+            >
+              <PrinterIcon size={15} />
+              <span>Print 80mm Z-Report</span>
+            </button>
 
-          <button
-            type="button"
-            disabled={isSaving}
-            onClick={handleSaveClose}
-            className="px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 shadow-xs transition-all"
-          >
-            <CheckIcon size={15} />
-            <span>{isSaving ? "Saving..." : "Save Day-End Close"}</span>
-          </button>
+            <button
+              type="button"
+              disabled={isSaving || !hasCounted}
+              onClick={handleSaveClose}
+              title={!hasCounted ? "Enter actual cash counted in the drawer to save" : undefined}
+              className="px-5 py-2.5 min-h-11 rounded-xl bg-red-600 hover:bg-red-700 disabled:opacity-50 active:scale-[0.98] text-white text-xs sm:text-sm font-extrabold flex items-center gap-1.5 shadow-xs transition-all"
+            >
+              <CheckIcon size={15} />
+              <span>{isSaving ? "Saving..." : "Save Day-End Close"}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

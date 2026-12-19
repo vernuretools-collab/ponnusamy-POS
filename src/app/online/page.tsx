@@ -13,8 +13,10 @@ import {
   TruckIcon,
   VegBadge,
 } from "@/components/Icons";
+import { can } from "@/lib/permissions";
 import { calcTotals, useStore } from "@/lib/store";
 import type { KotStatus, KotTicket, Order } from "@/lib/types";
+import { OVERLAY_CLASS, useEscapeKey } from "@/lib/useEscapeKey";
 
 const KOT_BADGE: Record<KotStatus, string> = {
   NEW: "bg-red-100 dark:bg-red-500/20 text-red-800 dark:text-red-300",
@@ -24,13 +26,15 @@ const KOT_BADGE: Record<KotStatus, string> = {
 };
 
 export default function OnlineOrdersPage() {
-  const { orders, kots, menu, settings, importOnlineOrder } = useStore();
+  const { currentStaff, orders, kots, menu, settings, importOnlineOrder } = useStore();
+  const canManageWebhook = can(currentStaff?.role, "REPORTS");
   const [tab, setTab] = useState<"ACTIVE" | "COMPLETED">("ACTIVE");
   const [channelFilter, setChannelFilter] = useState<"ALL" | "SWIGGY" | "ZOMATO">("ALL");
   const [webhookUrl, setWebhookUrl] = useState("/api/webhooks/urbanpiper");
   const [copied, setCopied] = useState(false);
   const [simulating, setSimulating] = useState<"SWIGGY" | "ZOMATO" | null>(null);
   const [simMessage, setSimMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [webhookSecretInput, setWebhookSecretInput] = useState("");
   const [showWebhookModal, setShowWebhookModal] = useState(false);
 
   useEffect(() => {
@@ -40,14 +44,7 @@ export default function OnlineOrdersPage() {
     return () => clearTimeout(id);
   }, []);
 
-  useEffect(() => {
-    if (!showWebhookModal) return;
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") setShowWebhookModal(false);
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showWebhookModal]);
+  useEscapeKey(showWebhookModal && canManageWebhook, () => setShowWebhookModal(false));
 
   const onlineOrders = orders.filter((o) => o.channel === "SWIGGY" || o.channel === "ZOMATO");
   const activeOrders = onlineOrders.filter((o) => o.status === "OPEN" || o.status === "BILLED");
@@ -97,9 +94,13 @@ export default function OnlineOrdersPage() {
         },
       };
 
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (webhookSecretInput.trim()) {
+        headers["x-urbanpiper-secret"] = webhookSecretInput.trim();
+      }
       const res = await fetch("/api/webhooks/urbanpiper", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify(payload),
       });
       const json = (await res.json()) as {
@@ -144,14 +145,16 @@ export default function OnlineOrdersPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setShowWebhookModal(true)}
-            className="min-h-11 px-4 py-2.5 rounded-xl bg-white dark:bg-white/10 hover:bg-zinc-50 dark:hover:bg-white/15 active:scale-[0.98] text-zinc-800 dark:text-zinc-100 border border-zinc-200/90 dark:border-white/15 text-xs sm:text-sm font-bold flex items-center gap-2 shadow-2xs transition-all"
-          >
-            <SettingsIcon size={16} className="text-red-600 dark:text-red-400" />
-            <span>Webhook &amp; Test</span>
-          </button>
+          {canManageWebhook && (
+            <button
+              type="button"
+              onClick={() => setShowWebhookModal(true)}
+              className="min-h-11 px-4 py-2.5 rounded-xl bg-white dark:bg-white/10 hover:bg-zinc-50 dark:hover:bg-white/15 active:scale-[0.98] text-zinc-800 dark:text-zinc-100 border border-zinc-200/90 dark:border-white/15 text-xs sm:text-sm font-bold flex items-center gap-2 shadow-2xs transition-all"
+            >
+              <SettingsIcon size={16} className="text-red-600 dark:text-red-400" />
+              <span>Webhook &amp; Test</span>
+            </button>
+          )}
           <Link
             href="/kitchen"
             className="min-h-11 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white active:scale-[0.98] text-white dark:text-zinc-900 text-xs sm:text-sm font-bold flex items-center gap-2 shadow-xs transition-all"
@@ -233,22 +236,26 @@ export default function OnlineOrdersPage() {
           </div>
           <p className="font-extrabold text-zinc-800 dark:text-zinc-100">No {tab.toLowerCase()} Swiggy or Zomato orders</p>
           <p className="text-sm mt-1">
-            Live orders from UrbanPiper will appear here automatically, or open the test simulator to send a sample order.
+            {canManageWebhook
+              ? "Live orders from UrbanPiper will appear here automatically, or open the test simulator to send a sample order."
+              : "Live Swiggy and Zomato orders from UrbanPiper will appear here automatically."}
           </p>
-          <button
-            type="button"
-            onClick={() => setShowWebhookModal(true)}
-            className="mt-4 min-h-11 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-white/10 hover:bg-zinc-800 dark:hover:bg-white/15 border border-transparent dark:border-white/15 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-[0.98]"
-          >
-            <SettingsIcon size={15} />
-            <span>Open Webhook &amp; Test Simulator</span>
-          </button>
+          {canManageWebhook && (
+            <button
+              type="button"
+              onClick={() => setShowWebhookModal(true)}
+              className="mt-4 min-h-11 px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-white/10 hover:bg-zinc-800 dark:hover:bg-white/15 border border-transparent dark:border-white/15 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-all active:scale-[0.98]"
+            >
+              <SettingsIcon size={15} />
+              <span>Open Webhook &amp; Test Simulator</span>
+            </button>
+          )}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleOrders.map((order) => {
             const totals = calcTotals(order, settings.gstPercent);
-            const orderKot = kots.find((k) => k.orderId === order.id);
+            const orderKots = kots.filter((k) => k.orderId === order.id);
             const isSwiggy = order.channel === "SWIGGY";
 
             return (
@@ -275,14 +282,20 @@ export default function OnlineOrdersPage() {
                       )}
                     </div>
                     <div className="text-right">
-                      {orderKot && (
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
-                            KOT_BADGE[orderKot.status]
-                          }`}
-                        >
-                          KOT #{orderKot.kotNumber} · {orderKot.status}
-                        </span>
+                      {orderKots.length > 0 && (
+                        <div className="flex flex-col items-end gap-1">
+                          {orderKots.map((kot) => (
+                            <span
+                              key={kot.id}
+                              className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums ${
+                                KOT_BADGE[kot.status]
+                              }`}
+                            >
+                              KOT #{kot.kotNumber}
+                              {kot.stationName ? ` · ${kot.stationName}` : ""} · {kot.status}
+                            </span>
+                          ))}
+                        </div>
                       )}
                       <div className="text-[11px] text-zinc-400 mt-1 tabular-nums">
                         {new Date(order.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
@@ -333,7 +346,7 @@ export default function OnlineOrdersPage() {
       {/* UrbanPiper Webhook & Test Simulator Popup Modal */}
       {showWebhookModal && (
         <div
-          className="fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in"
+          className={OVERLAY_CLASS}
           role="dialog"
           aria-modal="true"
           aria-labelledby="webhook-modal-title"
@@ -362,7 +375,7 @@ export default function OnlineOrdersPage() {
                 type="button"
                 onClick={() => setShowWebhookModal(false)}
                 aria-label="Close webhook modal"
-                className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-600 dark:text-zinc-300 flex items-center justify-center transition-colors shrink-0"
+                className="w-11 h-11 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-600 dark:text-zinc-300 flex items-center justify-center transition-colors shrink-0"
               >
                 <CloseIcon size={16} />
               </button>
@@ -394,11 +407,31 @@ export default function OnlineOrdersPage() {
                     <span>{copied ? "Copied URL" : "Copy URL"}</span>
                   </button>
                 </div>
+                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-1.5">
+                  Configure UrbanPiper to send <code className="font-mono font-bold">x-urbanpiper-secret</code> matching your server <code className="font-mono font-bold">URBANPIPER_WEBHOOK_SECRET</code>.
+                </p>
               </div>
 
-              <div className="pt-4 border-t border-zinc-100 dark:border-white/10">
-                <div className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mb-2.5">
+              <div className="pt-4 border-t border-zinc-100 dark:border-white/10 space-y-3">
+                <div className="text-xs font-bold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
                   Free Live Webhook Simulator
+                </div>
+                <div>
+                  <label
+                    htmlFor="urbanpiper-webhook-secret"
+                    className="block text-[11px] font-bold text-zinc-500 dark:text-zinc-400 mb-1"
+                  >
+                    Webhook Secret (required in production, kept in memory only)
+                  </label>
+                  <input
+                    id="urbanpiper-webhook-secret"
+                    type="password"
+                    autoComplete="off"
+                    value={webhookSecretInput}
+                    onChange={(e) => setWebhookSecretInput(e.target.value)}
+                    placeholder="Optional locally; required if URBANPIPER_WEBHOOK_SECRET is set"
+                    className="w-full min-h-11 px-3.5 py-2 rounded-xl bg-zinc-50 dark:bg-white/5 border border-zinc-200 dark:border-white/10 text-xs text-zinc-800 dark:text-zinc-100"
+                  />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button

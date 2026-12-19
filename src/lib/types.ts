@@ -12,7 +12,12 @@ export interface Staff {
   id: string;
   name: string;
   role: Role;
-  pin: string; // 4 digits (local demo only — will be hashed on the server later)
+  /** Masked ('****') after hashing; plaintext is never persisted to Supabase once migrated. */
+  pin: string;
+  /** Salted SHA-256 local verifier for offline login/Manager-PIN fallback. */
+  pinHash?: string;
+  /** True when the staff member is still using a starter demo PIN (1111-5555). */
+  isDemoPin?: boolean;
   active: boolean;
 }
 
@@ -248,7 +253,7 @@ export interface WaiterCall {
   createdAt: string;
 }
 
-export type AuditAction = "CANCEL_KOT_ITEM" | "VOID_BILL" | "VOID_EXPENSE" | "APPLY_DISCOUNT";
+export type AuditAction = "CANCEL_KOT_ITEM" | "VOID_BILL" | "VOID_EXPENSE" | "APPLY_DISCOUNT" | "STAFF_UPDATED";
 
 export type ExpenseCategory =
   | "INGREDIENTS"

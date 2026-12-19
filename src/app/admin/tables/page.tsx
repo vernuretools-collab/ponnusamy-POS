@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
-import { UsersIcon } from "@/components/Icons";
+import { PlusIcon, UsersIcon } from "@/components/Icons";
 import { Modal, modalBtnPrimary, modalBtnSecondary, modalInput } from "@/components/Modal";
 import { useStore } from "@/lib/store";
 import type { DiningTable, Zone } from "@/lib/types";
@@ -24,10 +24,15 @@ export default function AdminTablesPage() {
     unblockTable,
   } = useStore();
 
+  // Add modals
+  const [showZoneModal, setShowZoneModal] = useState(false);
+  const [showTableModal, setShowTableModal] = useState(false);
+
   // Zone form
   const [zoneName, setZoneName] = useState("");
   const [zoneColor, setZoneColor] = useState(ZONE_COLORS[3]);
   const [zoneError, setZoneError] = useState("");
+  const [zoneActionError, setZoneActionError] = useState("");
 
   // Table form
   const [tableName, setTableName] = useState("");
@@ -50,6 +55,8 @@ export default function AdminTablesPage() {
   const [renameDraft, setRenameDraft] = useState("");
   const [renameError, setRenameError] = useState("");
 
+  useEscapeKey(showZoneModal, () => setShowZoneModal(false));
+  useEscapeKey(showTableModal, () => setShowTableModal(false));
   useEscapeKey(editingTable !== null, () => setEditingTable(null));
   useEscapeKey(blockingTable !== null, () => setBlockingTable(null));
 
@@ -78,13 +85,19 @@ export default function AdminTablesPage() {
 
   function handleAddZone(e: React.FormEvent) {
     e.preventDefault();
-    if (!zoneName.trim()) {
+    const clean = zoneName.trim();
+    if (!clean) {
       setZoneError("Enter a zone name (e.g. Family Hall, Rooftop).");
       return;
     }
-    addZone(zoneName, zoneColor);
+    if (zones.some((z) => z.name.trim().toLowerCase() === clean.toLowerCase())) {
+      setZoneError(`Zone "${clean}" already exists.`);
+      return;
+    }
+    addZone(clean, zoneColor);
     setZoneName("");
     setZoneError("");
+    setShowZoneModal(false);
   }
 
   function handleAddTable(e: React.FormEvent) {
@@ -98,6 +111,7 @@ export default function AdminTablesPage() {
     setTableName("");
     setTableSeats("4");
     setTableError("");
+    setShowTableModal(false);
   }
 
   function openEdit(t: DiningTable) {
@@ -125,28 +139,55 @@ export default function AdminTablesPage() {
 
   return (
     <AppShell requiredPerm="MANAGE_TABLES">
-      <div className="mb-5">
-        <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Zones &amp; Tables Admin</h1>
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          Manage AC, Non-AC, Garden, or custom zones — add, edit, or block tables anytime.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Zones &amp; Tables Admin</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+            Manage AC, Non-AC, Garden, or custom zones — add, edit, or block tables anytime.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setZoneError("");
+              setShowZoneModal(true);
+            }}
+            className="min-h-11 px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#181a20] border border-zinc-200/90 dark:border-white/10 hover:bg-zinc-50 dark:hover:bg-white/10 text-zinc-800 dark:text-zinc-100 text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-2xs transition-all"
+          >
+            <PlusIcon size={15} />
+            <span>Add Zone</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTableError("");
+              setShowTableModal(true);
+            }}
+            className="min-h-11 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs transition-all"
+          >
+            <PlusIcon size={15} />
+            <span>Add Table</span>
+          </button>
+        </div>
       </div>
 
-      {/* Zones Section */}
-      <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs mb-6">
-        <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50 mb-3">Dining Zones</h2>
-
-        <div className="flex flex-wrap gap-2 mb-4">
+      {/* Compact Dining Zones Strip */}
+      <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs mb-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-extrabold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 mr-1">
+            Dining Zones:
+          </span>
           {zones.map((z) => {
             const count = tables.filter((t) => t.zoneId === z.id).length;
             return (
               <div
                 key={z.id}
-                className="flex items-center gap-2 px-3 py-2 rounded-xl border border-zinc-200/80 dark:border-white/10 bg-zinc-50/90 dark:bg-[#14161b]"
+                className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-zinc-200/80 dark:border-white/10 bg-zinc-50/90 dark:bg-[#14161b]"
               >
-                <span className="w-3 h-3 rounded-full" style={{ backgroundColor: z.color }} />
-                <span className="font-bold text-sm text-zinc-800 dark:text-zinc-100">{z.name}</span>
-                <span className="text-xs text-zinc-500 dark:text-zinc-400">({count} tables)</span>
+                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: z.color }} />
+                <span className="font-bold text-xs sm:text-sm text-zinc-800 dark:text-zinc-100">{z.name}</span>
+                <span className="text-xs text-zinc-500 dark:text-zinc-400">({count})</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -154,7 +195,7 @@ export default function AdminTablesPage() {
                     setRenameDraft(z.name);
                     setRenameError("");
                   }}
-                  className="text-xs text-blue-700 dark:text-blue-400 hover:underline font-semibold ml-1"
+                  className="text-xs text-blue-700 dark:text-blue-400 hover:underline font-semibold ml-0.5"
                 >
                   Rename
                 </button>
@@ -163,8 +204,8 @@ export default function AdminTablesPage() {
                     type="button"
                     onClick={() => {
                       const res = deleteZone(z.id);
-                      if (!res.ok) setZoneError(res.error ?? "Cannot delete zone.");
-                      else setZoneError("");
+                      if (!res.ok) setZoneActionError(res.error ?? "Cannot delete zone.");
+                      else setZoneActionError("");
                     }}
                     className="text-xs text-red-600 dark:text-red-400 hover:underline font-semibold"
                   >
@@ -175,79 +216,117 @@ export default function AdminTablesPage() {
             );
           })}
         </div>
+        {zoneActionError && <p className="text-xs font-semibold text-red-600 dark:text-red-400 mt-2">{zoneActionError}</p>}
+      </section>
 
-        <form onSubmit={handleAddZone} className="flex flex-wrap items-center gap-2.5">
-          <input
-            type="text"
-            value={zoneName}
-            onChange={(e) => setZoneName(e.target.value)}
-            placeholder="New custom zone (e.g. Family Hall, Rooftop)"
-            className="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm focus:outline-none focus:border-red-600"
-          />
-          <div className="flex items-center gap-1.5">
-            {ZONE_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setZoneColor(c)}
-                className={`w-6 h-6 rounded-full border-2 ${
-                  zoneColor === c ? "border-zinc-900 dark:border-white scale-110" : "border-transparent"
-                }`}
-                style={{ backgroundColor: c }}
-                aria-label={`Color ${c}`}
-              />
-            ))}
+      {/* Add Custom Zone Modal */}
+      <Modal
+        open={showZoneModal}
+        onClose={() => setShowZoneModal(false)}
+        title="Add Custom Zone"
+        description="Create a new dining section (e.g., Family Hall, Rooftop, VIP)."
+        size="sm"
+      >
+        <form onSubmit={handleAddZone} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Zone Name</label>
+            <input
+              type="text"
+              autoFocus
+              value={zoneName}
+              onChange={(e) => setZoneName(e.target.value)}
+              placeholder="e.g. Family Hall, Rooftop"
+              className={modalInput}
+            />
           </div>
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold"
-          >
-            + Add Custom Zone
-          </button>
+          <div>
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1.5">Zone Color</label>
+            <div className="flex flex-wrap items-center gap-2">
+              {ZONE_COLORS.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setZoneColor(c)}
+                  className={`w-8 h-8 rounded-full border-2 transition-transform ${
+                    zoneColor === c ? "border-zinc-900 dark:border-white scale-110" : "border-transparent"
+                  }`}
+                  style={{ backgroundColor: c }}
+                  aria-label={`Color ${c}`}
+                />
+              ))}
+            </div>
+          </div>
+          {zoneError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{zoneError}</p>}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setShowZoneModal(false)} className={modalBtnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" className={modalBtnPrimary}>
+              + Add Zone
+            </button>
+          </div>
         </form>
-        {zoneError && <p className="text-xs font-semibold text-red-600 mt-2">{zoneError}</p>}
-      </section>
+      </Modal>
 
-      {/* Add Table Section */}
-      <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs mb-6">
-        <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50 mb-3">Add New Table</h2>
-        <form onSubmit={handleAddTable} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-          <input
-            type="text"
-            value={tableName}
-            onChange={(e) => setTableName(e.target.value)}
-            placeholder="Table name (e.g. T17, VIP1)"
-            className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm focus:outline-none focus:border-red-600"
-          />
-          <input
-            type="number"
-            min={1}
-            max={30}
-            value={tableSeats}
-            onChange={(e) => setTableSeats(e.target.value)}
-            placeholder="Seats"
-            className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm focus:outline-none focus:border-red-600"
-          />
-          <select
-            value={tableZoneId}
-            onChange={(e) => setTableZoneId(e.target.value)}
-            className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20] focus:outline-none focus:border-red-600"
-          >
-            {zones.map((z) => (
-              <option key={z.id} value={z.id}>
-                {z.name}
-              </option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            className="px-4 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 hover:bg-zinc-800 dark:hover:bg-white text-white dark:text-zinc-900 text-sm font-bold transition-colors"
-          >
-            + Add Table
-          </button>
+      {/* Add New Table Modal */}
+      <Modal
+        open={showTableModal}
+        onClose={() => setShowTableModal(false)}
+        title="Add New Table"
+        description="Assign a table name, seat capacity, and dining zone."
+        size="sm"
+      >
+        <form onSubmit={handleAddTable} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Table Name</label>
+            <input
+              type="text"
+              autoFocus
+              value={tableName}
+              onChange={(e) => setTableName(e.target.value)}
+              placeholder="e.g. T17, VIP1"
+              className={modalInput}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Seats</label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={tableSeats}
+                onChange={(e) => setTableSeats(e.target.value)}
+                placeholder="4"
+                className={modalInput}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Dining Zone</label>
+              <select
+                value={tableZoneId}
+                onChange={(e) => setTableZoneId(e.target.value)}
+                className={modalInput}
+              >
+                {zones.map((z) => (
+                  <option key={z.id} value={z.id}>
+                    {z.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          {tableError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{tableError}</p>}
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setShowTableModal(false)} className={modalBtnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" className={modalBtnPrimary}>
+              + Add Table
+            </button>
+          </div>
         </form>
-        {tableError && <p className="text-xs font-semibold text-red-600 mt-2">{tableError}</p>}
-      </section>
+      </Modal>
 
       {/* Manage Tables List */}
       <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
@@ -268,8 +347,10 @@ export default function AdminTablesPage() {
                 key={z.id}
                 type="button"
                 onClick={() => setFilterZone(z.id)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold ${
-                  filterZone === z.id ? "bg-zinc-900 text-white" : "bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200"
+                className={`px-3 py-1.5 min-h-9 rounded-lg text-xs font-bold ${
+                  filterZone === z.id
+                    ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                    : "bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200"
                 }`}
               >
                 {z.name}
@@ -332,7 +413,7 @@ export default function AdminTablesPage() {
                     <button
                       type="button"
                       onClick={() => unblockTable(t.id)}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 text-xs font-bold text-emerald-800 dark:text-emerald-300"
+                      className="px-3 py-1.5 min-h-9 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 dark:hover:bg-emerald-500/30 text-xs font-bold text-emerald-800 dark:text-emerald-300"
                     >
                       Unblock
                     </button>
@@ -344,7 +425,7 @@ export default function AdminTablesPage() {
                         setBlockingTable(t);
                         setBlockReason("");
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 disabled:opacity-40 text-xs font-bold text-amber-900"
+                      className="px-3 py-1.5 min-h-9 rounded-lg bg-amber-100 dark:bg-amber-500/20 hover:bg-amber-200 dark:hover:bg-amber-500/30 disabled:opacity-40 text-xs font-bold text-amber-900 dark:text-amber-300"
                     >
                       Block Table
                     </button>
@@ -355,7 +436,7 @@ export default function AdminTablesPage() {
                       const res = deleteTable(t.id);
                       if (!res.ok) setTableError(res.error ?? "Could not delete table.");
                     }}
-                    className="px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 text-xs font-bold text-red-700 dark:text-red-300 ml-auto"
+                    className="px-3 py-1.5 min-h-9 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-xs font-bold text-red-700 dark:text-red-300 ml-auto"
                   >
                     Delete
                   </button>

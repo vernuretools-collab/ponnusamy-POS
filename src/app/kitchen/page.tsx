@@ -30,6 +30,19 @@ function minsAgo(iso: string, nowMs: number | null) {
   return Math.max(0, Math.floor((nowMs - new Date(iso).getTime()) / 60000));
 }
 
+function formatElapsed(minutes: number): string {
+  if (minutes <= 0) return "Just now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 1440) {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return m > 0 ? `${h}h ${m}m ago` : `${h}h ago`;
+  }
+  const d = Math.floor(minutes / 1440);
+  const h = Math.floor((minutes % 1440) / 60);
+  return h > 0 ? `${d}d ${h}h ago` : `${d}d ago`;
+}
+
 const KITCHEN_SOUND_KEY = "ponnusami-pos:kitchen-sound";
 const KITCHEN_STATION_KEY = "ponnusami-pos:kitchen-station";
 
@@ -258,8 +271,8 @@ export default function KitchenPage() {
             onClick={toggleSound}
             className={`px-3.5 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-1.5 border transition-all shadow-2xs ${
               soundEnabled
-                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100"
-                : "bg-zinc-100 dark:bg-white/10 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-white/10 hover:bg-zinc-200/70"
+                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100 dark:hover:bg-emerald-500/25"
+                : "bg-zinc-100 dark:bg-white/10 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-white/10 hover:bg-zinc-200/70 dark:hover:bg-white/15"
             }`}
           >
             {soundEnabled ? <BellIcon size={15} /> : <BellOffIcon size={15} />}
@@ -313,11 +326,11 @@ export default function KitchenPage() {
 
       {/* Multi-Station Filter Tabs (shown only when Multi-Station Routing is enabled) */}
       {multiStationEnabled && (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 mb-4">
+        <div className="flex flex-wrap items-center gap-2 pb-2 mb-4">
           <button
             type="button"
             onClick={() => selectStation("ALL")}
-            className={`px-3.5 py-2 min-h-11 rounded-xl text-xs sm:text-[13px] font-bold whitespace-nowrap border transition-all tabular-nums ${
+            className={`shrink-0 px-3.5 py-2 min-h-11 rounded-xl text-xs sm:text-[13px] font-bold whitespace-nowrap border transition-all tabular-nums ${
               effectiveStationId === "ALL"
                 ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-zinc-900 dark:border-zinc-100 shadow-xs"
                 : "bg-white dark:bg-[#181a20] text-zinc-700 dark:text-zinc-200 border-zinc-200/80 dark:border-white/10 hover:bg-zinc-100 dark:hover:bg-white/10"
@@ -424,7 +437,7 @@ export default function KitchenPage() {
                       </div>
                       <div className="text-[11px] opacity-90 flex items-center gap-1 mt-1 font-semibold tabular-nums">
                         <ClockIcon size={12} />
-                        <span>{elapsed === 0 ? "Just now" : `${elapsed}m ago`}</span>
+                        <span>{formatElapsed(elapsed)}</span>
                       </div>
                     </div>
                     <span className={`text-[10px] font-extrabold px-2.5 py-0.5 rounded-full ${allCancelled ? "bg-red-600 text-white" : CHANNEL_BADGE[kot.channel]}`}>
@@ -539,7 +552,7 @@ export default function KitchenPage() {
                           )}
 
                           {item.note && !isFullyCancelled && (
-                            <div className="mt-1.5 ml-6 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 rounded-xl px-2.5 py-1">
+                            <div className="mt-1.5 ml-6 text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 dark:border-amber-500/30 rounded-xl px-2.5 py-1">
                               Note: {item.note}
                             </div>
                           )}

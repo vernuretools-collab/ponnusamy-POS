@@ -7,10 +7,12 @@ export function printThermalHtml(bodyHtml: string, title = "Ponnusami POS Receip
 
   const iframe = document.createElement("iframe");
   iframe.style.position = "fixed";
-  iframe.style.right = "0";
-  iframe.style.bottom = "0";
-  iframe.style.width = "0";
+  iframe.style.left = "-9999px";
+  iframe.style.top = "0";
+  iframe.style.width = "80mm";
   iframe.style.height = "0";
+  iframe.style.opacity = "0";
+  iframe.style.pointerEvents = "none";
   iframe.style.border = "0";
   iframe.setAttribute("aria-hidden", "true");
   document.body.appendChild(iframe);
@@ -49,6 +51,8 @@ export function printThermalHtml(bodyHtml: string, title = "Ponnusami POS Receip
     .sub { font-size: 11px; }
     .divider { border-top: 1px dashed #000; margin: 6px 0; }
     .row { display: flex; justify-content: space-between; gap: 8px; }
+    .row > span:last-child { white-space: nowrap; flex-shrink: 0; }
+    .receipt svg { max-width: 100%; height: auto; }
     .total { font-size: 14px; font-weight: bold; padding-top: 4px; margin-top: 4px; border-top: 1px dashed #000; }
     .note { font-size: 11px; padding-left: 8px; }
     .footer { text-align: center; margin-top: 10px; font-size: 11px; }
@@ -58,16 +62,24 @@ export function printThermalHtml(bodyHtml: string, title = "Ponnusami POS Receip
 </html>`);
   doc.close();
 
-  const cleanup = () => {
-    setTimeout(() => {
-      if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
-    }, 500);
+  let cleaned = false;
+  const removeIframe = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
   };
 
   setTimeout(() => {
-    iframe.contentWindow?.focus();
-    iframe.contentWindow?.print();
-    cleanup();
+    const win = iframe.contentWindow;
+    if (!win) {
+      removeIframe();
+      return;
+    }
+    // Wait for Android / Chrome Print Spooler to finish via onafterprint (with 60s safety fallback)
+    win.onafterprint = removeIframe;
+    win.focus();
+    win.print();
+    setTimeout(removeIframe, 60_000);
   }, 80);
 }
 
@@ -76,5 +88,6 @@ export function escapeHtml(str: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }

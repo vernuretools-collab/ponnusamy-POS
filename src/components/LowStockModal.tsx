@@ -59,7 +59,7 @@ export function LowStockModal({
             <button
               type="button"
               onClick={onClose}
-              className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors shrink-0"
+              className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center transition-colors shrink-0"
               aria-label="Close low stock alert"
             >
               <CloseIcon size={16} />

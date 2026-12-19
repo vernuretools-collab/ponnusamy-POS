@@ -1,7 +1,30 @@
+import crypto from "crypto";
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse, type NextRequest } from "next/server";
+import { calcEffectiveRecipeLines } from "@/lib/modifiers";
 import { getKitchenStations, resolveMenuItemStation } from "@/lib/stations";
-import type { Category, KitchenStation, KotTicket, MenuItem, Order, OrderChannel, OrderItem, StockLog } from "@/lib/types";
+import type {
+  Category,
+  KitchenStation,
+  KotTicket,
+  MenuItem,
+  ModifierGroup,
+  Order,
+  OrderChannel,
+  OrderItem,
+  SelectedModifier,
+  StockLog,
+} from "@/lib/types";
+
+interface UrbanPiperOption {
+  id?: string | number;
+  merchant_id?: string;
+  title?: string;
+  name?: string;
+  price?: number;
+  group?: string;
+  group_name?: string;
+}
 
 interface UrbanPiperItem {
   id?: string | number;
@@ -15,6 +38,7 @@ interface UrbanPiperItem {
   isVeg?: boolean;
   instructions?: string;
   note?: string;
+  options_to_add?: UrbanPiperOption[];
 }
 
 interface UrbanPiperPayload {
@@ -46,13 +70,18 @@ function normalizeChannel(raw?: string): Exclude<OrderChannel, "DINE_IN" | "TAKE
   return "SWIGGY";
 }
 
+function timingSafeEqualStr(a: string, b: string): boolean {
+  const ha = crypto.createHash("sha256").update(a, "utf8").digest();
+  const hb = crypto.createHash("sha256").update(b, "utf8").digest();
+  return crypto.timingSafeEqual(ha, hb);
+}
+
 function parsePayload(body: UrbanPiperPayload) {
   const details = body.order?.details;
   const ext = details?.ext_platforms?.[0];
   const channel = normalizeChannel(ext?.name ?? details?.channel ?? body.channel);
-  const externalOrderId = String(
-    ext?.id ?? details?.id ?? body.externalOrderId ?? `${channel.slice(0, 3)}-${Math.floor(100000 + Math.random() * 900000)}`
-  ).trim();
+  const rawExtId = String(ext?.id ?? details?.id ?? body.externalOrderId ?? "").trim();
+  const externalOrderId = rawExtId || `${channel.slice(0, 3)}-${Math.floor(100000 + Math.random() * 900000)}`;
   const rawItems = body.order?.items ?? body.items ?? [];
   const orderInstructions = details?.instructions?.trim() || undefined;
 
@@ -67,52 +96,64 @@ function combineItemNote(itemNote?: string, orderInstructions?: string, isFirst 
 }
 
 export async function GET() {
-  const supabaseConfigured = Boolean(
-    process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim()
-  );
   return NextResponse.json({
     ok: true,
     service: "Ponnusami POS — UrbanPiper Swiggy/Zomato Webhook",
-    supabaseConfigured,
-    secretProtected: Boolean(process.env.URBANPIPER_WEBHOOK_SECRET?.trim()),
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const expectedSecret = process.env.URBANPIPER_WEBHOOK_SECRET?.trim();
+    if (!expectedSecret && process.env.NODE_ENV === "production") {
+      return NextResponse.json(
+        { ok: false, error: "Webhook secret is not configured in production." },
+        { status: 503 }
+      );
+    }
     if (expectedSecret) {
       const provided =
         req.headers.get("x-urbanpiper-secret") ||
         req.headers.get("authorization")?.replace(/^Bearer\s+/i, "") ||
-        req.nextUrl.searchParams.get("secret") ||
+        (process.env.NODE_ENV !== "production" ? req.nextUrl.searchParams.get("secret") : null) ||
         "";
-      if (provided !== expectedSecret) {
+      if (!provided || !timingSafeEqualStr(provided, expectedSecret)) {
         return NextResponse.json({ ok: false, error: "Invalid webhook secret." }, { status: 401 });
       }
     }
 
-    const body = (await req.json()) as UrbanPiperPayload;
+    let body: UrbanPiperPayload;
+    try {
+      body = (await req.json()) as UrbanPiperPayload;
+    } catch {
+      return NextResponse.json({ ok: false, error: "Malformed JSON webhook payload." }, { status: 400 });
+    }
     const { channel, externalOrderId, rawItems, orderInstructions } = parsePayload(body);
 
     if (!Array.isArray(rawItems) || rawItems.length === 0) {
       return NextResponse.json({ ok: false, error: "Webhook payload must contain at least one item." }, { status: 400 });
     }
+    if (rawItems.length > 100) {
+      return NextResponse.json({ ok: false, error: "Webhook payload exceeds maximum allowed items." }, { status: 400 });
+    }
 
     const now = new Date().toISOString();
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() || "";
-    const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() || "";
+    const supabaseKey =
+      process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
+      (process.env.NODE_ENV !== "production" ? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() : "") ||
+      "";
 
     // If Supabase isn't configured, build normalized objects for local-only simulator fallback
     if (!supabaseUrl || !supabaseKey) {
       const orderId = uid("ord");
       const items: OrderItem[] = rawItems.map((it, idx) => {
-        const qty = Math.max(1, Number(it.quantity ?? it.qty ?? 1) || 1);
+        const qty = Math.min(999, Math.max(1, Math.floor(Number(it.quantity ?? it.qty ?? 1) || 1)));
         return {
           id: uid("oi"),
           menuItemId: String(it.merchant_id ?? it.id ?? uid("ext")),
-          name: String(it.title ?? it.name ?? "Online Item"),
-          price: Math.max(0, Number(it.price ?? 0) || 0),
+          name: String(it.title ?? it.name ?? "Online Item").slice(0, 120),
+          price: Math.min(100000, Math.max(0, Number(it.price ?? 0) || 0)),
           qty,
           isVeg: it.isVeg !== undefined ? Boolean(it.isVeg) : String(it.food_type ?? "1") === "1",
           note: combineItemNote(it.instructions ?? it.note, orderInstructions, idx === 0),
@@ -184,21 +225,76 @@ export async function POST(req: NextRequest) {
     const menuById = new Map(menuRows.map((m) => [String(m.id), m]));
     const menuByName = new Map(menuRows.map((m) => [String(m.name).trim().toLowerCase(), m]));
 
-    const nextOrderNumber = Math.max(101, Number(maxOrderRes.data?.[0]?.order_number ?? 100) + 1);
-    const nextKotNumber = Math.max(1, Number(maxKotRes.data?.[0]?.kot_number ?? 0) + 1);
+    // Combine atomic Postgres sequences with live max+1 so webhooks never collide with offline-first client orders/KOTs
+    const seqOrderRes = await supabase.rpc("next_pos_number", { p_kind: "ORDER" });
+    const maxExistingOrder = Number(maxOrderRes.data?.[0]?.order_number ?? 100);
+    const seqOrder = !seqOrderRes.error && Number(seqOrderRes.data) > 0 ? Number(seqOrderRes.data) : 0;
+    const nextOrderNumber = Math.max(101, seqOrder, maxExistingOrder + 1);
+
+    const maxExistingKot = Number(maxKotRes.data?.[0]?.kot_number ?? 0);
 
     const items: OrderItem[] = rawItems.map((it, idx) => {
-      const qty = Math.max(1, Number(it.quantity ?? it.qty ?? 1) || 1);
-      const rawName = String(it.title ?? it.name ?? "Online Item").trim();
+      const qty = Math.min(999, Math.max(1, Math.floor(Number(it.quantity ?? it.qty ?? 1) || 1)));
+      const rawName = String(it.title ?? it.name ?? "Online Item").trim().slice(0, 120);
       const matched =
         (it.merchant_id ? menuById.get(String(it.merchant_id)) : undefined) ??
         menuByName.get(rawName.toLowerCase());
+
+      // Parse Swiggy/Zomato options_to_add into POS SelectedModifier[] so Half/Full & add-ons reach KOT & stock math
+      const modGroups: ModifierGroup[] = Array.isArray(matched?.modifier_groups)
+        ? (matched.modifier_groups as ModifierGroup[])
+        : [];
+      const parsedMods: SelectedModifier[] = [];
+      for (const opt of it.options_to_add ?? []) {
+        const optName = String(opt.title ?? opt.name ?? "").trim();
+        if (!optName) continue;
+        const optMerchantId = opt.merchant_id ? String(opt.merchant_id) : "";
+        let matchedMod: SelectedModifier | null = null;
+        for (const g of modGroups) {
+          const found = g.options.find(
+            (o) =>
+              (optMerchantId && o.id === optMerchantId) ||
+              o.name.trim().toLowerCase() === optName.toLowerCase()
+          );
+          if (found) {
+            matchedMod = {
+              groupId: g.id,
+              groupName: g.name,
+              kind: g.kind,
+              optionId: found.id,
+              optionName: found.name,
+              priceDelta: Number(opt.price ?? found.priceDelta ?? 0) || 0,
+              recipeMultiplier: found.recipeMultiplier,
+              extraRecipe: found.extraRecipe,
+            };
+            break;
+          }
+        }
+        if (matchedMod) {
+          parsedMods.push(matchedMod);
+        } else {
+          parsedMods.push({
+            groupId: "ext-opt",
+            groupName: String(opt.group_name ?? opt.group ?? "Add-on").trim() || "Add-on",
+            kind: /half|full|large|small|regular|portion|size/i.test(optName) ? "PORTION" : "ADDON",
+            optionId: String(opt.merchant_id ?? opt.id ?? uid("opt")),
+            optionName: optName,
+            priceDelta: Math.max(0, Number(opt.price ?? 0) || 0),
+          });
+        }
+      }
+
+      const modDelta = parsedMods.reduce((sum, m) => sum + (m.priceDelta || 0), 0);
+      const basePrice =
+        it.price !== undefined
+          ? Math.min(100000, Math.max(0, Number(it.price) || 0))
+          : Math.min(100000, Math.max(0, Number(matched?.price ?? 0) + modDelta));
 
       return {
         id: uid("oi"),
         menuItemId: matched ? String(matched.id) : String(it.merchant_id ?? uid("ext")),
         name: matched ? String(matched.name) : rawName,
-        price: Math.max(0, Number(it.price ?? matched?.price ?? 0) || 0),
+        price: basePrice,
         qty,
         isVeg:
           it.isVeg !== undefined
@@ -206,6 +302,7 @@ export async function POST(req: NextRequest) {
             : matched
             ? Boolean(matched.is_veg)
             : String(it.food_type ?? "1") === "1",
+        modifiers: parsedMods.length > 0 ? parsedMods : undefined,
         note: combineItemNote(it.instructions ?? it.note, orderInstructions, idx === 0),
         kotSentQty: qty,
       };
@@ -264,6 +361,7 @@ export async function POST(req: NextRequest) {
     }));
 
     const kotRows: Array<Record<string, unknown>> = [];
+    let allocatedKotNumbers: number[] = [];
     if (multiStationEnabled) {
       const grouped = new Map<string, { station: KitchenStation; items: OrderItem[] }>();
       for (const it of items) {
@@ -275,10 +373,22 @@ export async function POST(req: NextRequest) {
       const orderedGroups = Array.from(grouped.values()).sort(
         (a, b) => a.station.sort - b.station.sort
       );
+      const seqKotResults = await Promise.all(
+        Array.from({ length: Math.max(1, orderedGroups.length) }, () =>
+          supabase.rpc("next_pos_number", { p_kind: "KOT" })
+        )
+      );
+      let runningKotMax = maxExistingKot;
+      allocatedKotNumbers = seqKotResults.map((res) => {
+        const seqVal = !res.error && Number(res.data) > 0 ? Number(res.data) : 0;
+        const nextNum = Math.max(1, seqVal, runningKotMax + 1);
+        runningKotMax = nextNum;
+        return nextNum;
+      });
       orderedGroups.forEach(({ station, items: stItems }, idx) => {
         kotRows.push({
           id: uid("kot"),
-          kot_number: nextKotNumber + idx,
+          kot_number: allocatedKotNumbers[idx],
           order_id: orderId,
           order_number: nextOrderNumber,
           channel,
@@ -293,9 +403,12 @@ export async function POST(req: NextRequest) {
         });
       });
     } else {
+      const seqKotRes = await supabase.rpc("next_pos_number", { p_kind: "KOT" });
+      const seqKot = !seqKotRes.error && Number(seqKotRes.data) > 0 ? Number(seqKotRes.data) : 0;
+      allocatedKotNumbers = [Math.max(1, seqKot, maxExistingKot + 1)];
       kotRows.push({
         id: uid("kot"),
-        kot_number: nextKotNumber,
+        kot_number: allocatedKotNumbers[0],
         order_id: orderId,
         order_number: nextOrderNumber,
         channel,
@@ -307,6 +420,7 @@ export async function POST(req: NextRequest) {
         updated_at: now,
       });
     }
+    const nextKotNumber = allocatedKotNumbers[0];
 
     const kotId = String(kotRows[0].id);
 
@@ -331,21 +445,16 @@ export async function POST(req: NextRequest) {
           message: `Order ${externalOrderId} was already imported.`,
         });
       }
-      return NextResponse.json({ ok: false, error: ordInsert.error.message }, { status: 500 });
+      console.error("[UrbanPiper Webhook] Order insert failed:", ordInsert.error.message);
+      return NextResponse.json({ ok: false, error: "Failed to persist order." }, { status: 500 });
     }
 
-    let kotInsert = await supabase.from("kot_tickets").insert(kotRows);
-    if (kotInsert.error && /station_id|station_name|schema cache|column/i.test(kotInsert.error.message)) {
-      const legacyKotRows = kotRows.map((row) => {
-        const copy = { ...row };
-        delete copy.station_id;
-        delete copy.station_name;
-        return copy;
-      });
-      kotInsert = await supabase.from("kot_tickets").insert(legacyKotRows);
-    }
+    const kotInsert = await supabase.from("kot_tickets").insert(kotRows);
     if (kotInsert.error) {
-      return NextResponse.json({ ok: false, error: kotInsert.error.message }, { status: 500 });
+      // Roll back orphaned order so UrbanPiper retries cleanly recreate both order & KOT
+      await supabase.from("orders").delete().eq("id", orderId);
+      console.error("[UrbanPiper Webhook] KOT insert failed:", kotInsert.error.message);
+      return NextResponse.json({ ok: false, error: "Failed to create kitchen ticket." }, { status: 500 });
     }
 
     // Auto-deduct recipe inventory for matched dishes
@@ -359,8 +468,13 @@ export async function POST(req: NextRequest) {
 
     const deductions: Record<string, number> = {};
     for (const oi of items) {
-      for (const line of recipesByMenu.get(oi.menuItemId) ?? []) {
-        deductions[line.inventory_item_id] = (deductions[line.inventory_item_id] ?? 0) + line.qty_per_dish * oi.qty;
+      const baseLines = (recipesByMenu.get(oi.menuItemId) ?? []).map((r) => ({
+        inventoryItemId: r.inventory_item_id,
+        qtyPerDish: r.qty_per_dish,
+      }));
+      const effectiveLines = calcEffectiveRecipeLines(baseLines, oi.modifiers);
+      for (const line of effectiveLines) {
+        deductions[line.inventoryItemId] = (deductions[line.inventoryItemId] ?? 0) + line.qtyPerDish * oi.qty;
       }
     }
 
@@ -426,11 +540,12 @@ export async function POST(req: NextRequest) {
       orderNumber: nextOrderNumber,
       kotId,
       kotNumber: nextKotNumber,
+      kotNumbers: allocatedKotNumbers,
       channel,
       externalOrderId,
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : "Invalid webhook request.";
-    return NextResponse.json({ ok: false, error: message }, { status: 400 });
+    console.error("[UrbanPiper Webhook] Unexpected error:", err);
+    return NextResponse.json({ ok: false, error: "Unexpected webhook processing error." }, { status: 500 });
   }
 }

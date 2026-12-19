@@ -135,7 +135,7 @@ export function UpiQrCard({
               <button
                 type="button"
                 onClick={() => setExpanded(false)}
-                className="w-8 h-8 rounded-full bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center text-zinc-700"
+                className="w-11 h-11 rounded-full bg-zinc-100 hover:bg-zinc-200 flex items-center justify-center text-zinc-700"
                 aria-label="Close QR"
               >
                 <CloseIcon size={16} />

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useStore } from "@/lib/store";
 import { useEscapeKey } from "@/lib/useEscapeKey";
 import { AlertTriangleIcon, CloseIcon, MinusIcon, PlusIcon, ShieldUserIcon } from "./Icons";
 
@@ -40,19 +41,23 @@ export function ManagerAuthModal({
   onConfirm,
   onClose,
 }: ManagerAuthModalProps) {
+  const { verifyManagerPin } = useStore();
   const [reason, setReason] = useState("");
   const [pin, setPin] = useState("");
   const [qty, setQty] = useState(1);
   const [restoreStock, setRestoreStock] = useState(defaultRestoreStock);
   const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const pinInputRef = useRef<HTMLInputElement | null>(null);
   useEscapeKey(true, onClose);
 
   const showQtyPicker = typeof maxQty === "number" && maxQty > 1;
   const safeQty = showQtyPicker ? Math.min(Math.max(1, qty), maxQty) : 1;
   const remainingQty = showQtyPicker ? maxQty - safeQty : 0;
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     if (!reason.trim()) {
       setError("Please select or enter a reason.");
       return;
@@ -61,13 +66,26 @@ export function ManagerAuthModal({
       setError("Enter a 4-digit Manager or Owner PIN.");
       return;
     }
-    const res = onConfirm(reason.trim(), pin.trim(), safeQty, showRestoreStockToggle ? restoreStock : false);
-    if (!res.ok) {
-      setError(res.error ?? "Authorization failed.");
-      setPin("");
-      return;
+    setSubmitting(true);
+    try {
+      const verified = await verifyManagerPin(pin.trim());
+      if (!verified.ok) {
+        setError(verified.error ?? "Invalid Manager or Owner PIN.");
+        setPin("");
+        requestAnimationFrame(() => pinInputRef.current?.focus());
+        return;
+      }
+      const res = onConfirm(reason.trim(), pin.trim(), safeQty, showRestoreStockToggle ? restoreStock : false);
+      if (!res.ok) {
+        setError(res.error ?? "Authorization failed.");
+        setPin("");
+        requestAnimationFrame(() => pinInputRef.current?.focus());
+        return;
+      }
+      onClose();
+    } finally {
+      setSubmitting(false);
     }
-    onClose();
   }
 
   return (
@@ -97,7 +115,7 @@ export function ManagerAuthModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0 transition-colors"
+            className="w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center shrink-0 transition-colors"
             aria-label="Close"
           >
             <CloseIcon size={16} />
@@ -136,7 +154,7 @@ export function ManagerAuthModal({
                     type="button"
                     disabled={safeQty <= 1}
                     onClick={() => setQty((q) => Math.max(1, q - 1))}
-                    className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                    className="w-11 h-11 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
                     aria-label="Decrease cancel quantity"
                   >
                     <MinusIcon size={14} />
@@ -148,7 +166,7 @@ export function ManagerAuthModal({
                     type="button"
                     disabled={safeQty >= maxQty}
                     onClick={() => setQty((q) => Math.min(maxQty, q + 1))}
-                    className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                    className="w-11 h-11 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
                     aria-label="Increase cancel quantity"
                   >
                     <PlusIcon size={14} />
@@ -229,10 +247,12 @@ export function ManagerAuthModal({
               Manager / Owner 4-Digit PIN
             </label>
             <input
+              ref={pinInputRef}
+              name="manager-pin"
               type="password"
               inputMode="numeric"
               maxLength={4}
-              autoComplete="off"
+              autoComplete="new-password"
               value={pin}
               onChange={(e) => {
                 setPin(e.target.value.replace(/\D/g, "").slice(0, 4));

@@ -208,10 +208,10 @@ export function AppShell({
             </div>
           </Link>
 
-          {/* Desktop / Tablet Nav */}
+          {/* Desktop Nav (shows at lg: 1024px+ so 768-1023px Android tablets never overflow) */}
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-1 bg-zinc-100/90 dark:bg-white/5 p-1 rounded-2xl border border-zinc-200/70 dark:border-white/10"
+            className="hidden lg:flex items-center gap-1 bg-zinc-100/90 dark:bg-white/5 p-1 rounded-2xl border border-zinc-200/70 dark:border-white/10"
           >
             {primaryNav.map((item) => {
               const active = pathname === item.href;
@@ -386,7 +386,7 @@ export function AppShell({
               onClick={toggleTheme}
               title={darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
               aria-label={darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}
-              className="w-9 h-9 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-amber-300 flex items-center justify-center transition-all active:scale-[0.96]"
+              className="w-11 h-11 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-amber-300 flex items-center justify-center transition-all active:scale-[0.96]"
             >
               {darkMode ? <SunIcon size={16} /> : <MoonIcon size={16} />}
             </button>
@@ -397,7 +397,7 @@ export function AppShell({
                 logout();
                 router.replace("/");
               }}
-              className="px-3 py-1.5 rounded-xl bg-zinc-900 dark:bg-red-600 hover:bg-zinc-800 dark:hover:bg-red-700 active:scale-[0.98] text-xs sm:text-[13px] font-semibold text-white shrink-0 flex items-center gap-1.5 transition-all shadow-xs"
+              className="px-3.5 min-h-11 py-2 rounded-xl bg-zinc-900 dark:bg-red-600 hover:bg-zinc-800 dark:hover:bg-red-700 active:scale-[0.98] text-xs sm:text-[13px] font-semibold text-white shrink-0 flex items-center gap-1.5 transition-all shadow-xs"
             >
               <LogOutIcon size={14} />
               <span>Lock</span>
@@ -423,8 +423,8 @@ export function AppShell({
         )}
       </main>
 
-      {/* Bottom Nav for Android Phones */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#14161b]/95 backdrop-blur-md border-t border-zinc-200/80 dark:border-white/10 shadow-[0_-4px_20px_rgba(24,24,27,0.06)] overflow-x-auto no-scrollbar">
+      {/* Bottom Nav for Android Phones & Portrait Tablets */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#14161b]/95 backdrop-blur-md border-t border-zinc-200/80 dark:border-white/10 shadow-[0_-4px_20px_rgba(24,24,27,0.06)] overflow-x-auto no-scrollbar">
         <div className="flex min-w-full px-1.5 py-1.5 gap-1">
           {allowedNav.map((item) => {
             const active = pathname === item.href;

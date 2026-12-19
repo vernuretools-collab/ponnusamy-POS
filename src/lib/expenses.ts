@@ -112,8 +112,10 @@ export function calcExpectedCashInDrawer(
  */
 export function buildExpensesCsv(expenses: Expense[]): string {
   const esc = (v: string | number | undefined) => {
-    const s = String(v ?? "");
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    const raw = String(v ?? "");
+    // Neutralize Excel/Sheets formula injection on leading =, +, -, @
+    const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+    return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   const header = [
     "Date",

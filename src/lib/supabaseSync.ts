@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { MASKED_PIN } from "./pinSecurity";
 import type {
   AuditAction,
   AuditLog,
@@ -110,7 +111,8 @@ const toLegacySettingsRow = (s: RestaurantSettings) => ({
   updated_at: new Date().toISOString(),
 });
 
-const SCHEMA_MISMATCH_RE = /schema cache|column|relation|does not exist|constraint|check violation/i;
+const SCHEMA_MISMATCH_RE = /schema cache|column .* does not exist|relation .* does not exist|could not find the/i;
+const AUDIT_SCHEMA_MISMATCH_RE = /schema cache|column .* does not exist|relation .* does not exist|audit_logs_action_check/i;
 
 function assertOk(res: { error: { message: string } | null }, context: string) {
   if (res.error) {
@@ -173,9 +175,98 @@ const fromStaffRow = (r: Record<string, unknown>): Staff => ({
   id: String(r.id),
   name: String(r.name),
   role: r.role as Role,
-  pin: String(r.pin),
+  pin: MASKED_PIN,
   active: Boolean(r.active),
 });
+
+export async function adminUpsertStaffViaServerApi(
+  adminPin: string,
+  staff: { id: string; name: string; role: Role; active: boolean },
+  newPin?: string
+): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch("/api/admin/staff", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({
+        adminPin: adminPin.trim(),
+        staff: {
+          id: staff.id,
+          name: staff.name.trim(),
+          role: staff.role,
+          active: staff.active,
+        },
+        newPin: newPin?.trim() || undefined,
+      }),
+    });
+    const payload = (await res.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+    if (!res.ok || !payload?.ok) {
+      return { ok: false, error: payload?.error ?? "Could not update staff account." };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "Network error while updating staff account." };
+  }
+}
+
+export async function syncDiffViaServerApi(
+  prev: PosDataSnapshot,
+  next: PosDataSnapshot
+): Promise<void> {
+  const res = await fetch("/api/pos/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({ mode: "diff", prev, next }),
+  });
+  if (!res.ok) {
+    const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(payload?.error ?? `POS sync failed (${res.status})`);
+  }
+}
+
+export async function seedAllViaServerApi(seed: PosDataSnapshot): Promise<void> {
+  const res = await fetch("/api/pos/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify({ mode: "seed", seed }),
+  });
+  if (!res.ok && res.status !== 409) {
+    const payload = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(payload?.error ?? `POS seed failed (${res.status})`);
+  }
+}
+
+export async function adminUpsertStaffRpc(
+  client: SupabaseClient,
+  adminPin: string,
+  staff: { id: string; name: string; role: Role; active: boolean },
+  newPin?: string
+): Promise<{ ok: boolean; error?: string; fallbackRequired?: boolean }> {
+  const res = await client.rpc("admin_upsert_staff", {
+    p_admin_pin: adminPin.trim(),
+    p_id: staff.id,
+    p_name: staff.name.trim(),
+    p_role: staff.role,
+    p_pin: newPin?.trim() || null,
+    p_active: staff.active,
+  });
+
+  if (res.error) {
+    if (/admin_upsert_staff|PGRST202|42883|does not exist/i.test(res.error.message)) {
+      return { ok: false, fallbackRequired: true };
+    }
+    return { ok: false, error: res.error.message };
+  }
+
+  const payload = res.data as { ok?: boolean; error?: string } | null;
+  if (!payload?.ok) {
+    return { ok: false, error: payload?.error ?? "Could not update staff." };
+  }
+  return { ok: true };
+}
 
 const toZoneRow = (z: Zone) => ({
   id: z.id,
@@ -485,7 +576,6 @@ const toLegacyBillRow = (b: Bill) => ({
   sgst: b.sgst,
   total: b.total,
   payment_method: b.paymentMethod,
-  payment_split: b.paymentSplit ?? null,
   paid_at: b.paidAt,
   staff_name: b.staffName,
 });
@@ -590,7 +680,12 @@ const fromExpenseRow = (r: Record<string, unknown>): Expense => ({
 export async function fetchAllFromSupabase(
   client: SupabaseClient,
   seedFallback: PosDataSnapshot
-): Promise<{ data: PosDataSnapshot; isEmptyDb: boolean }> {
+): Promise<{
+  data: PosDataSnapshot;
+  isEmptyDb: boolean;
+  hasCategoryStationCol?: boolean;
+  hasMenuStationCol?: boolean;
+}> {
   const [
     settingsRes,
     staffRes,
@@ -608,7 +703,7 @@ export async function fetchAllFromSupabase(
     expensesRes,
   ] = await Promise.all([
     client.from("restaurant_settings").select("*").eq("id", "default").maybeSingle(),
-    client.from("staff").select("*").order("created_at", { ascending: true }),
+    client.from("staff").select("id, name, role, active, created_at").order("created_at", { ascending: true }),
     client.from("zones").select("*").order("created_at", { ascending: true }),
     client.from("dining_tables").select("*").order("created_at", { ascending: true }),
     client.from("categories").select("*").order("sort", { ascending: true }),
@@ -688,8 +783,17 @@ export async function fetchAllFromSupabase(
       return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
     });
 
+  const hasCategoryStationCol =
+    (categoriesRes.data ?? []).length === 0 ||
+    "kitchen_station_id" in ((categoriesRes.data ?? [])[0] as Record<string, unknown>);
+  const hasMenuStationCol =
+    (menuRes.data ?? []).length === 0 ||
+    "kitchen_station_id" in ((menuRes.data ?? [])[0] as Record<string, unknown>);
+
   return {
     isEmptyDb: false,
+    hasCategoryStationCol,
+    hasMenuStationCol,
     data: {
       settings: settingsRes.data ? fromSettingsRow(settingsRes.data) : seedFallback.settings,
       staff: staffRows.map(fromStaffRow),
@@ -715,13 +819,33 @@ export async function fetchAllFromSupabase(
 export async function seedAllToSupabase(client: SupabaseClient, seed: PosDataSnapshot): Promise<void> {
   // Parents first (respecting foreign keys)
   await upsertSettingsSafe(client, seed.settings);
-  if (seed.staff.length) await client.from("staff").upsert(seed.staff.map(toStaffRow));
-  if (seed.zones.length) await client.from("zones").upsert(seed.zones.map(toZoneRow));
+  if (seed.staff.length) {
+    // Prefer SECURITY DEFINER RPC so seed PINs are immediately bcrypt-hashed on migrated DBs
+    let usedFallback = false;
+    for (const s of seed.staff) {
+      const rpc = await adminUpsertStaffRpc(client, seed.staff[0]?.pin ?? "1111", s, s.pin);
+      if (rpc.fallbackRequired) {
+        usedFallback = true;
+        break;
+      }
+      if (!rpc.ok) {
+        throw new Error(`[seed staff rpc] ${rpc.error ?? "Failed"}`);
+      }
+    }
+    if (usedFallback) {
+      assertOk(await client.from("staff").upsert(seed.staff.map(toStaffRow)), "seed staff");
+    }
+  }
+  if (seed.zones.length) assertOk(await client.from("zones").upsert(seed.zones.map(toZoneRow)), "seed zones");
   if (seed.categories.length) await upsertCategoriesSafe(client, seed.categories);
-  if (seed.inventory.length) await client.from("inventory_items").upsert(seed.inventory.map(toInventoryRow));
+  if (seed.inventory.length) {
+    assertOk(await client.from("inventory_items").upsert(seed.inventory.map(toInventoryRow)), "seed inventory_items");
+  }
 
   // Children next
-  if (seed.tables.length) await client.from("dining_tables").upsert(seed.tables.map(toTableRow));
+  if (seed.tables.length) {
+    assertOk(await client.from("dining_tables").upsert(seed.tables.map(toTableRow)), "seed dining_tables");
+  }
   if (seed.menu.length) await upsertMenuSafe(client, seed.menu);
 
   const recipeRows = Object.entries(seed.recipes).flatMap(([menuItemId, lines]) =>
@@ -731,7 +855,7 @@ export async function seedAllToSupabase(client: SupabaseClient, seed: PosDataSna
       qty_per_dish: l.qtyPerDish,
     }))
   );
-  if (recipeRows.length) await client.from("dish_recipes").upsert(recipeRows);
+  if (recipeRows.length) assertOk(await client.from("dish_recipes").upsert(recipeRows), "seed dish_recipes");
 }
 
 // ---------- Diff-based Incremental Sync ----------
@@ -782,11 +906,17 @@ export async function syncDiffToSupabase(
   if (menuDiff.upserts.length) await upsertMenuSafe(client, menuDiff.upserts);
 
   // Upsert remaining tables in parallel (throw on any real network/DB failure so offline queue preserves edits)
-  if (staffDiff.upserts.length) {
+  // Staff writes are routed through admin_upsert_staff RPC on migrated DBs;
+  // only attempt legacy direct upsert if staff rows still carry raw unmasked PINs.
+  const legacyStaffUpserts = staffDiff.upserts.filter((s) => s.pin && s.pin !== MASKED_PIN);
+  if (legacyStaffUpserts.length) {
     ops.push(
-      Promise.resolve(client.from("staff").upsert(staffDiff.upserts.map(toStaffRow))).then((res) =>
-        assertOk(res, "staff")
-      )
+      Promise.resolve(client.from("staff").upsert(legacyStaffUpserts.map(toStaffRow))).then((res) => {
+        if (res.error && /permission denied|42501/i.test(res.error.message)) {
+          return; // Expected on hardened DBs where staff writes go through admin_upsert_staff RPC
+        }
+        assertOk(res, "staff");
+      })
     );
   }
   if (tablesDiff.upserts.length) {
@@ -816,9 +946,9 @@ export async function syncDiffToSupabase(
     ops.push(
       Promise.resolve(client.from("audit_logs").upsert(auditDiff.upserts.map(toAuditLogRow))).then((res) => {
         if (!res.error) return;
-        if (SCHEMA_MISMATCH_RE.test(res.error.message)) {
+        if (AUDIT_SCHEMA_MISMATCH_RE.test(res.error.message)) {
           console.warn(
-            "[POS Sync] audit_logs upsert skipped (ensure audit_logs table & APPLY_DISCOUNT/VOID_EXPENSE constraints exist in Supabase):",
+            "[POS Sync] audit_logs upsert skipped (ensure audit_logs table & action constraints exist in Supabase):",
             res.error.message
           );
           return;
@@ -883,13 +1013,6 @@ export async function syncDiffToSupabase(
   if (categoriesDiff.deletes.length) {
     assertOk(await client.from("categories").delete().in("id", categoriesDiff.deletes), "categories delete");
   }
-  if (staffDiff.deletes.length) {
-    ops.push(
-      Promise.resolve(client.from("staff").delete().in("id", staffDiff.deletes)).then((res) =>
-        assertOk(res, "staff delete")
-      )
-    );
-  }
   if (ordersDiff.deletes.length) {
     ops.push(
       Promise.resolve(client.from("orders").delete().in("id", ordersDiff.deletes)).then((res) =>
@@ -901,13 +1024,6 @@ export async function syncDiffToSupabase(
     ops.push(
       Promise.resolve(client.from("kot_tickets").delete().in("id", kotsDiff.deletes)).then((res) =>
         assertOk(res, "kot_tickets delete")
-      )
-    );
-  }
-  if (billsDiff.deletes.length) {
-    ops.push(
-      Promise.resolve(client.from("bills").delete().in("id", billsDiff.deletes)).then((res) =>
-        assertOk(res, "bills delete")
       )
     );
   }

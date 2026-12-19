@@ -4,6 +4,7 @@ import { useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { DishImage } from "@/components/DishImage";
 import { CheckIcon, PlusIcon, VegBadge } from "@/components/Icons";
+import { Modal, modalBtnPrimary, modalBtnSecondary, modalInput } from "@/components/Modal";
 import {
   calcDishFoodCost,
   makeHalfFullPreset,
@@ -46,7 +47,8 @@ export default function AdminMenuPage() {
   const [selectedCat, setSelectedCat] = useState("ALL");
   const [search, setSearch] = useState("");
 
-  // Add form
+  // Add modal
+  const [showAddModal, setShowAddModal] = useState(false);
   const [name, setName] = useState("");
   const [categoryId, setCategoryId] = useState(categories[0]?.id ?? "c-tiffin");
   const [price, setPrice] = useState("");
@@ -57,6 +59,7 @@ export default function AdminMenuPage() {
   // Edit modal
   const [editing, setEditing] = useState<MenuItem | null>(null);
   const [deletingDish, setDeletingDish] = useState<MenuItem | null>(null);
+  useEscapeKey(showAddModal, () => setShowAddModal(false));
   useEscapeKey(editing !== null, () => setEditing(null));
   useEscapeKey(deletingDish !== null, () => setDeletingDish(null));
   const [editName, setEditName] = useState("");
@@ -94,6 +97,7 @@ export default function AdminMenuPage() {
     setPrice("");
     setImageUrl("");
     setFormError("");
+    setShowAddModal(false);
   }
 
   function openEdit(m: MenuItem) {
@@ -203,91 +207,145 @@ export default function AdminMenuPage() {
 
   return (
     <AppShell requiredPerm="MANAGE_MENU">
-      <div className="mb-5">
-        <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Menu Manager</h1>
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          Add dishes, edit prices, upload real food photos, or toggle out-of-stock status instantly.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h1 className="text-2xl font-extrabold text-zinc-900 dark:text-zinc-50">Menu Manager</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+            Add dishes, edit prices, upload real food photos, or toggle out-of-stock status instantly.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setFormError("");
+            setShowAddModal(true);
+          }}
+          className="min-h-11 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs transition-all"
+        >
+          <PlusIcon size={15} />
+          <span>Add New Dish</span>
+        </button>
       </div>
 
-      {/* Add Dish Form */}
-      <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs mb-6">
-        <h2 className="text-lg font-bold text-zinc-900 dark:text-zinc-50 mb-3">Add New Dish</h2>
-        <form onSubmit={handleAdd} className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+      {/* Add Dish Modal */}
+      <Modal
+        open={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        title="Add New Dish"
+        description="Add a menu item with category, price, Veg/Non-Veg badge, and optional photo."
+        size="md"
+      >
+        <form onSubmit={handleAdd} className="space-y-3.5">
+          <div>
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Dish Name</label>
             <input
               type="text"
+              autoFocus
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Dish name (e.g. Pepper Chicken)"
-              className="sm:col-span-2 px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm focus:outline-none focus:border-red-600"
+              placeholder="e.g. Pepper Chicken, Ghee Roast"
+              className={modalInput}
             />
-            <select
-              value={categoryId}
-              onChange={(e) => setCategoryId(e.target.value)}
-              className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20]"
-            >
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              min={1}
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              placeholder="Price (₹)"
-              className="px-3.5 py-2.5 rounded-xl border border-zinc-300 dark:border-white/15 text-sm focus:outline-none focus:border-red-600"
-            />
-            <div className="flex gap-2">
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Category</label>
+              <select
+                value={categoryId}
+                onChange={(e) => setCategoryId(e.target.value)}
+                className={modalInput}
+              >
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Price (₹)</label>
+              <input
+                type="number"
+                min={1}
+                value={price}
+                onChange={(e) => setPrice(e.target.value)}
+                placeholder="e.g. 180"
+                className={modalInput}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1.5">Dietary Badge</label>
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setIsVeg((v) => !v)}
-                className={`px-3 py-2.5 rounded-xl border text-xs font-bold shrink-0 flex items-center gap-1.5 ${
+                onClick={() => setIsVeg(true)}
+                className={`min-h-11 px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
                   isVeg
-                    ? "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-400 text-emerald-800 dark:text-emerald-300"
-                    : "bg-red-50 dark:bg-red-500/15 border-red-400 text-red-800 dark:text-red-300"
+                    ? "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-400 dark:border-emerald-500/40 text-emerald-800 dark:text-emerald-300"
+                    : "bg-zinc-50 dark:bg-white/5 border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-400"
                 }`}
               >
-                <VegBadge isVeg={isVeg} />
-                <span>{isVeg ? "Veg" : "Non-Veg"}</span>
+                <VegBadge isVeg={true} />
+                <span>Veg</span>
               </button>
               <button
-                type="submit"
-                className="flex-1 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold"
+                type="button"
+                onClick={() => setIsVeg(false)}
+                className={`min-h-11 px-3 py-2 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition-all ${
+                  !isVeg
+                    ? "bg-red-50 dark:bg-red-500/15 border-red-400 dark:border-red-500/40 text-red-800 dark:text-red-300"
+                    : "bg-zinc-50 dark:bg-white/5 border-zinc-200 dark:border-white/10 text-zinc-600 dark:text-zinc-400"
+                }`}
               >
-                + Add
+                <VegBadge isVeg={false} />
+                <span>Non-Veg</span>
               </button>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <input
-              type="text"
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
-              placeholder="Optional photo URL (or upload a photo)"
-              className="flex-1 min-w-[220px] px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-xs focus:outline-none focus:border-red-600"
-            />
-            <label className="px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-700 dark:text-zinc-200 cursor-pointer">
-              Upload Photo
-              <input
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => handleFileUpload(e.target.files?.[0], setImageUrl)}
-              />
+          <div>
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">
+              Dish Photo (Optional)
             </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={imageUrl}
+                onChange={(e) => setImageUrl(e.target.value)}
+                placeholder="Paste photo URL or upload"
+                className="flex-1 min-w-[180px] min-h-11 px-3.5 py-2 rounded-xl border border-zinc-300 dark:border-white/15 bg-white dark:bg-[#14161b] text-xs focus:outline-none focus:border-red-600"
+              />
+              <label className="min-h-11 px-3.5 py-2 rounded-xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-xs font-bold text-zinc-700 dark:text-zinc-200 cursor-pointer flex items-center">
+                Upload Photo
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => handleFileUpload(e.target.files?.[0], setImageUrl)}
+                />
+              </label>
+            </div>
+          </div>
+
+          {formError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{formError}</p>}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setShowAddModal(false)} className={modalBtnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" className={modalBtnPrimary}>
+              + Add Dish
+            </button>
           </div>
         </form>
-        {formError && <p className="text-xs font-semibold text-red-600 mt-2">{formError}</p>}
-      </section>
+      </Modal>
 
       {/* Filter & Search */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div className="flex gap-1.5 overflow-x-auto pb-1">
+        <div className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1">
           <button
             type="button"
             onClick={() => setSelectedCat("ALL")}
@@ -302,8 +360,10 @@ export default function AdminMenuPage() {
               key={c.id}
               type="button"
               onClick={() => setSelectedCat(c.id)}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${
-                selectedCat === c.id ? "bg-zinc-900 text-white" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
+              className={`px-3.5 py-1.5 min-h-9 rounded-xl text-xs font-bold whitespace-nowrap ${
+                selectedCat === c.id
+                  ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
+                  : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
               }`}
             >
               {c.name}
@@ -366,9 +426,9 @@ export default function AdminMenuPage() {
               <button
                 type="button"
                 onClick={() => updateMenuItem(item.id, { available: !item.available })}
-                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 ${
+                className={`px-3 py-1.5 min-h-9 rounded-lg text-xs font-bold flex items-center gap-1 ${
                   item.available
-                    ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200"
+                    ? "bg-emerald-100 dark:bg-emerald-500/20 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-200 dark:hover:bg-emerald-500/30"
                     : "bg-zinc-200 dark:bg-white/15 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-300 dark:hover:bg-white/25"
                 }`}
               >
@@ -385,7 +445,7 @@ export default function AdminMenuPage() {
               <button
                 type="button"
                 onClick={() => setDeletingDish(item)}
-                className="px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 text-xs font-bold text-red-700 dark:text-red-300 ml-auto"
+                className="px-3 py-1.5 min-h-9 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-xs font-bold text-red-700 dark:text-red-300 ml-auto"
               >
                 Delete
               </button>
@@ -655,12 +715,19 @@ export default function AdminMenuPage() {
                                   step="0.1"
                                   min="0.1"
                                   max="3"
-                                  value={opt.recipeMultiplier ?? 1}
-                                  onChange={(e) =>
-                                    updateOption(group.id, opt.id, {
-                                      recipeMultiplier: Number(e.target.value) || 1,
-                                    })
-                                  }
+                                  value={opt.recipeMultiplier ?? ""}
+                                  placeholder="1"
+                                  onChange={(e) => {
+                                    const raw = e.target.value;
+                                    if (raw === "") {
+                                      updateOption(group.id, opt.id, { recipeMultiplier: undefined });
+                                      return;
+                                    }
+                                    const parsed = Number(raw);
+                                    if (Number.isFinite(parsed) && parsed >= 0) {
+                                      updateOption(group.id, opt.id, { recipeMultiplier: parsed });
+                                    }
+                                  }}
                                   title="Kitchen recipe multiplier (e.g. 0.6 for Half, 1 for Full, 1.5 for Large)"
                                   className="col-span-4 px-2 py-1.5 rounded-lg border border-zinc-300 dark:border-white/15 bg-white dark:bg-[#181a20] text-xs tabular-nums"
                                 />

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Suspense, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { AppShell } from "@/components/AppShell";
 import { DishImage } from "@/components/DishImage";
 import {
@@ -136,9 +136,14 @@ function OrderPageInner() {
 
   const order = orders.find((o) => o.id === params.id);
 
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), toast.kind === "error" ? 5000 : 3000);
+    return () => clearTimeout(id);
+  }, [toast]);
+
   function flash(text: string, kind: "ok" | "error" = "ok") {
     setToast({ text, kind });
-    setTimeout(() => setToast(null), kind === "error" ? 5000 : 3000);
   }
 
   if (!order) {
@@ -165,7 +170,10 @@ function OrderPageInner() {
   const orderBills = bills.filter((b) => b.orderId === order.id && !b.voided);
   const paidSplitsTotal = orderBills.reduce((sum, b) => sum + b.total, 0);
   const totals = calcTotals(order, settings.gstPercent);
-  const pendingKotCount = order.items.reduce((sum, i) => sum + Math.max(0, i.qty - i.kotSentQty), 0);
+  const pendingKotCount = order.items.reduce(
+    (sum, i) => sum + Math.max(0, i.qty - Math.max(i.kotSentQty, i.billedQty ?? 0)),
+    0
+  );
 
   // Active items & totals for the Billing modal (supports both Full Bill and Split by Items)
   const activeBillItems: OrderItem[] = settledBill
@@ -193,7 +201,7 @@ function OrderPageInner() {
   // Track ingredients already claimed by unsent items in this order (with chef portion scaling & add-on recipes)
   const pendingUsage: Record<string, number> = {};
   for (const oi of order.items) {
-    const delta = Math.max(0, oi.qty - oi.kotSentQty);
+    const delta = Math.max(0, oi.qty - Math.max(oi.kotSentQty, oi.billedQty ?? 0));
     if (delta <= 0) continue;
     const effective = calcEffectiveRecipeLines(recipes[oi.menuItemId] ?? [], oi.modifiers);
     for (const line of effective) {
@@ -204,12 +212,20 @@ function OrderPageInner() {
 
   function missingIngredientFor(menuItemId: string): string | null {
     const recipe = recipes[menuItemId] ?? [];
+    if (recipe.length === 0) return null;
+    // Allow ordering if the smallest available PORTION modifier (e.g. Half 0.6x) fits remaining stock
+    const menuItem = menu.find((m) => m.id === menuItemId);
+    const portionGroup = menuItem?.modifierGroups?.find((g) => g.kind === "PORTION" && g.options.length > 0);
+    const minMultiplier = portionGroup
+      ? Math.min(...portionGroup.options.map((o) => (o.recipeMultiplier && o.recipeMultiplier > 0 ? o.recipeMultiplier : 1)))
+      : 1;
     for (const line of recipe) {
       const inv = inventory.find((x) => x.id === line.inventoryItemId);
       if (!inv) continue;
       const alreadyClaimed = pendingUsage[inv.id] ?? 0;
       const remaining = inv.currentStock - alreadyClaimed;
-      if (remaining + 1e-9 < line.qtyPerDish) {
+      const minNeeded = Number((line.qtyPerDish * minMultiplier).toFixed(4));
+      if (remaining + 1e-9 < minNeeded) {
         return inv.name;
       }
     }
@@ -450,6 +466,16 @@ function OrderPageInner() {
       }
     }
 
+    const printableTaxable = Math.max(0, activeBillTotals.subtotal - activeBillTotals.discountAmount);
+    const printableCgstPct =
+      settledBill && printableTaxable > 0
+        ? Number(((activeBillTotals.cgst / printableTaxable) * 100).toFixed(2))
+        : settings.gstPercent / 2;
+    const printableSgstPct =
+      settledBill && printableTaxable > 0
+        ? Number(((activeBillTotals.sgst / printableTaxable) * 100).toFixed(2))
+        : settings.gstPercent / 2;
+
     printThermalHtml(
       `
       <div class="center title">${escapeHtml(settings.name)}</div>
@@ -466,8 +492,8 @@ function OrderPageInner() {
       <div class="divider"></div>
       <div class="row"><span>Subtotal</span><span>Rs.${activeBillTotals.subtotal}</span></div>
       ${discountHtml}
-      <div class="row"><span>CGST (${settings.gstPercent / 2}%)</span><span>Rs.${activeBillTotals.cgst.toFixed(2)}</span></div>
-      <div class="row"><span>SGST (${settings.gstPercent / 2}%)</span><span>Rs.${activeBillTotals.sgst.toFixed(2)}</span></div>
+      <div class="row"><span>CGST (${printableCgstPct}%)</span><span>Rs.${activeBillTotals.cgst.toFixed(2)}</span></div>
+      <div class="row"><span>SGST (${printableSgstPct}%)</span><span>Rs.${activeBillTotals.sgst.toFixed(2)}</span></div>
       <div class="row total"><span>TOTAL</span><span>Rs.${activeBillTotals.total}</span></div>
       ${paidHtml}
       ${upiQrHtml}
@@ -744,8 +770,8 @@ function OrderPageInner() {
               </div>
             ) : (
               order.items.map((item) => {
-                const pending = item.qty - item.kotSentQty;
                 const billedQty = item.billedQty ?? 0;
+                const pending = Math.max(0, item.qty - Math.max(item.kotSentQty, billedQty));
                 const cancellableSentQty = Math.max(0, item.kotSentQty - billedQty);
                 const fullyBilled = item.qty <= billedQty && billedQty > 0;
                 return (
@@ -806,7 +832,7 @@ function OrderPageInner() {
                                 setCancelTargetItem(item);
                               }
                             }}
-                            className={`w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+                            className={`w-11 h-11 flex items-center justify-center transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
                               !fullyBilled && item.qty <= item.kotSentQty && cancellableSentQty > 0
                                 ? "bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300"
                                 : "bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200"
@@ -828,7 +854,7 @@ function OrderPageInner() {
                           <button
                             type="button"
                             onClick={() => updateOrderItemQty(order.id, item.id, 1)}
-                            className="w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
+                            className="w-11 h-11 flex items-center justify-center bg-zinc-50 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
                             aria-label="Increase quantity"
                           >
                             <PlusIcon size={16} />
@@ -1106,10 +1132,10 @@ function OrderPageInner() {
                                     [item.id]: Math.max(0, (prev[item.id] ?? 0) - 1),
                                   }))
                                 }
-                                className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                                className="w-11 h-11 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
                                 aria-label={`Remove ${item.name} from split bill`}
                               >
-                                <MinusIcon size={13} />
+                                <MinusIcon size={14} />
                               </button>
                               <span className="w-8 text-center text-xs font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">
                                 {picked}/{item.qty}
@@ -1123,10 +1149,10 @@ function OrderPageInner() {
                                     [item.id]: Math.min(item.qty, (prev[item.id] ?? 0) + 1),
                                   }))
                                 }
-                                className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                                className="w-11 h-11 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
                                 aria-label={`Add ${item.name} to split bill`}
                               >
-                                <PlusIcon size={13} />
+                                <PlusIcon size={14} />
                               </button>
                             </div>
                             <span className="w-14 text-right font-bold text-zinc-900 dark:text-zinc-50 tabular-nums">
@@ -1168,7 +1194,7 @@ function OrderPageInner() {
                         key={pct}
                         type="button"
                         onClick={() => setOrderDiscount(order.id, pct)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-colors tabular-nums ${
+                        className={`min-h-10 px-3 py-1.5 rounded-xl text-xs font-bold transition-colors tabular-nums ${
                           order.discountPercent === pct
                             ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900"
                             : "bg-zinc-100 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-white/15"
@@ -1756,10 +1782,10 @@ function OrderPageInner() {
                                         [item.id]: Math.max(0, (prev[item.id] ?? 0) - 1),
                                       }))
                                     }
-                                    className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                                    className="w-11 h-11 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
                                     aria-label={`Decrease ${item.name} to move`}
                                   >
-                                    <MinusIcon size={13} />
+                                    <MinusIcon size={14} />
                                   </button>
                                   <span className="w-8 text-center font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums">
                                     {picked}/{item.qty}
@@ -1773,10 +1799,10 @@ function OrderPageInner() {
                                         [item.id]: Math.min(item.qty, (prev[item.id] ?? 0) + 1),
                                       }))
                                     }
-                                    className="w-8 h-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
+                                    className="w-11 h-11 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-white/10 disabled:opacity-35 text-zinc-700 dark:text-zinc-200"
                                     aria-label={`Increase ${item.name} to move`}
                                   >
-                                    <PlusIcon size={13} />
+                                    <PlusIcon size={14} />
                                   </button>
                                 </div>
                               </div>
@@ -1834,7 +1860,7 @@ function OrderPageInner() {
               <button
                 type="button"
                 onClick={() => setShowTransferModal(false)}
-                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
+                className="w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
                 aria-label="Close"
               >
                 <CloseIcon size={16} />
@@ -1888,6 +1914,8 @@ function OrderPageInner() {
         <ModifierModal
           item={modifierTargetItem}
           inventory={inventory}
+          baseRecipe={recipes[modifierTargetItem.id] ?? []}
+          pendingUsage={pendingUsage}
           onClose={() => setModifierTargetItem(null)}
           onConfirm={(mods, qty, note) => {
             addItemToOrder(order.id, modifierTargetItem, mods, qty, note);

@@ -341,8 +341,8 @@ export default function TablesPage() {
             title={readySoundEnabled ? "Waiter Ready Bell On" : "Waiter Ready Bell Muted"}
             className={`px-3 py-2 rounded-xl text-xs sm:text-[13px] font-bold flex items-center gap-1.5 border transition-all shadow-2xs ${
               readySoundEnabled
-                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100"
-                : "bg-zinc-100 dark:bg-white/10 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-white/10"
+                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30 hover:bg-emerald-100 dark:hover:bg-emerald-500/25"
+                : "bg-zinc-100 dark:bg-white/10 text-zinc-500 dark:text-zinc-400 border-zinc-200 dark:border-white/10 hover:bg-zinc-200/70 dark:hover:bg-white/15"
             }`}
           >
             {readySoundEnabled ? <BellIcon size={14} /> : <BellOffIcon size={14} />}

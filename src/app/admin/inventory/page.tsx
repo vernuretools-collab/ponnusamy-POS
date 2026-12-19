@@ -28,6 +28,7 @@ export default function InventoryPage() {
   const [search, setSearch] = useState("");
   const [lowOnly, setLowOnly] = useState(false);
   const [showAlertModal, setShowAlertModal] = useState(false);
+  const [showAddModal, setShowAddModal] = useState(false);
 
   // Add ingredient form
   const [name, setName] = useState("");
@@ -51,6 +52,7 @@ export default function InventoryPage() {
   const [minDraft, setMinDraft] = useState("");
   const [minError, setMinError] = useState("");
 
+  useEscapeKey(showAddModal, () => setShowAddModal(false));
   useEscapeKey(adjusting !== null, () => setAdjusting(null));
   useEscapeKey(editingDishId !== null, () => setEditingDishId(null));
   useEscapeKey(deletingInv !== null, () => setDeletingInv(null));
@@ -88,7 +90,7 @@ export default function InventoryPage() {
       name: name.trim(),
       unit,
       currentStock: Math.max(0, Number(currentStock) || 0),
-      minStock: Math.max(0, Number(minStock) || 1),
+      minStock: minStock.trim() === "" ? 1 : Math.max(0, Number(minStock) || 0),
       costPerUnit: Math.max(0, Number(costPerUnit) || 0),
       supplier: supplier.trim() || undefined,
     });
@@ -98,22 +100,25 @@ export default function InventoryPage() {
     setCostPerUnit("");
     setSupplier("");
     setFormError("");
+    setShowAddModal(false);
   }
 
   function submitAdjustment(e: React.FormEvent) {
     e.preventDefault();
     if (!adjusting) return;
+    const target = adjusting;
     const qty = Number(adjustQty);
     if (!qty || qty <= 0) return;
-    const delta = adjusting.mode === "IN" ? qty : -qty;
-    adjustStock(
-      adjusting.item.id,
-      delta,
-      adjustReason.trim() || (adjusting.mode === "IN" ? "Restock purchase" : "Kitchen wastage")
-    );
+    // Clear modal immediately so rapid double-taps cannot double-adjust live stock
     setAdjusting(null);
     setAdjustQty("");
     setAdjustReason("");
+    const delta = target.mode === "IN" ? qty : -qty;
+    adjustStock(
+      target.item.id,
+      delta,
+      adjustReason.trim() || (target.mode === "IN" ? "Restock purchase" : "Kitchen wastage")
+    );
   }
 
   function openRecipeEditor(menuItemId: string) {
@@ -150,15 +155,125 @@ export default function InventoryPage() {
             onClick={() => setShowAlertModal(true)}
             className={`border rounded-xl px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 transition-all ${
               lowStockItems.length > 0
-                ? "bg-red-50 dark:bg-red-500/15 border-red-300 text-red-800 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-500/25 cursor-pointer"
-                : "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-300 text-emerald-800 dark:text-emerald-300 cursor-default"
+                ? "bg-red-50 dark:bg-red-500/15 border-red-300 dark:border-red-500/30 text-red-800 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-500/25 cursor-pointer"
+                : "bg-emerald-50 dark:bg-emerald-500/15 border-emerald-300 dark:border-emerald-500/30 text-emerald-800 dark:text-emerald-300 cursor-default"
             }`}
           >
             <AlertTriangleIcon size={14} className={lowStockItems.length > 0 ? "animate-pulse" : ""} />
             <span>Low Stock: {lowStockItems.length}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFormError("");
+              setShowAddModal(true);
+            }}
+            className="min-h-10 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 shadow-xs transition-all"
+          >
+            <PlusIcon size={15} />
+            <span>Add Ingredient</span>
+          </button>
         </div>
       </div>
+
+      {/* Add Ingredient Modal */}
+      <Modal
+        open={showAddModal}
+        onClose={() => setShowAddModal(false)}
+        title="Add Ingredient"
+        description="Track opening stock, low-stock threshold, and unit cost."
+        size="md"
+      >
+        <form onSubmit={handleAddIngredient} className="space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Ingredient Name</label>
+              <input
+                type="text"
+                autoFocus
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g., Basmati Rice, Pure Ghee"
+                className={modalInput}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Unit</label>
+              <select
+                value={unit}
+                onChange={(e) => setUnit(e.target.value as InventoryUnit)}
+                className={modalInput}
+              >
+                {UNITS.map((u) => (
+                  <option key={u} value={u}>
+                    {u}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Opening Stock</label>
+              <input
+                type="number"
+                step="0.01"
+                min={0}
+                value={currentStock}
+                onChange={(e) => setCurrentStock(e.target.value)}
+                placeholder="e.g., 25"
+                className={modalInput}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Min Alert Level</label>
+              <input
+                type="number"
+                step="0.01"
+                min={0}
+                value={minStock}
+                onChange={(e) => setMinStock(e.target.value)}
+                placeholder="e.g., 5"
+                className={modalInput}
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Cost (₹ / unit)</label>
+              <input
+                type="number"
+                min={0}
+                value={costPerUnit}
+                onChange={(e) => setCostPerUnit(e.target.value)}
+                placeholder="e.g., 95"
+                className={modalInput}
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-bold text-zinc-600 dark:text-zinc-400 mb-1">Supplier Name (Optional)</label>
+            <input
+              type="text"
+              value={supplier}
+              onChange={(e) => setSupplier(e.target.value)}
+              placeholder="e.g., Kaveri Agro Traders"
+              className={modalInput}
+            />
+          </div>
+
+          {formError && <p className="text-xs font-semibold text-red-600 dark:text-red-400">{formError}</p>}
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setShowAddModal(false)} className={modalBtnSecondary}>
+              Cancel
+            </button>
+            <button type="submit" className={modalBtnPrimary}>
+              + Add Ingredient
+            </button>
+          </div>
+        </form>
+      </Modal>
 
       {/* Stylish Low-Stock Pop-up Modal (replaces plain top banner) */}
       <LowStockModal
@@ -170,7 +285,7 @@ export default function InventoryPage() {
       />
 
       {/* Tabs */}
-      <div className="flex gap-2 mb-5 overflow-x-auto pb-1">
+      <div className="flex gap-2 mb-5 overflow-x-auto no-scrollbar pb-1">
         {(
           [
             { id: "STOCK", label: `Stock Levels (${inventory.length})` },
@@ -195,73 +310,7 @@ export default function InventoryPage() {
 
       {/* TAB 1: STOCK LEVELS */}
       {tab === "STOCK" && (
-        <div className="space-y-5">
-          {/* Add Ingredient Form */}
-          <section className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
-            <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-50 mb-3">Add Ingredient</h2>
-            <form onSubmit={handleAddIngredient} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ingredient name"
-                className="lg:col-span-2 px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
-              />
-              <select
-                value={unit}
-                onChange={(e) => setUnit(e.target.value as InventoryUnit)}
-                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm bg-white dark:bg-[#181a20]"
-              >
-                {UNITS.map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="number"
-                step="0.01"
-                min={0}
-                value={currentStock}
-                onChange={(e) => setCurrentStock(e.target.value)}
-                placeholder="Opening stock"
-                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
-              />
-              <input
-                type="number"
-                step="0.01"
-                min={0}
-                value={minStock}
-                onChange={(e) => setMinStock(e.target.value)}
-                placeholder="Min alert level"
-                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
-              />
-              <input
-                type="number"
-                min={0}
-                value={costPerUnit}
-                onChange={(e) => setCostPerUnit(e.target.value)}
-                placeholder="Cost ₹ / unit"
-                className="px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
-              />
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 shadow-xs transition-all active:scale-[0.98] text-white text-sm font-bold flex items-center justify-center gap-1"
-              >
-                <PlusIcon size={15} />
-                <span>Add</span>
-              </button>
-              <input
-                type="text"
-                value={supplier}
-                onChange={(e) => setSupplier(e.target.value)}
-                placeholder="Supplier name (optional)"
-                className="sm:col-span-2 lg:col-span-3 px-3 py-2 rounded-xl border border-zinc-300 dark:border-white/15 text-sm"
-              />
-            </form>
-            {formError && <p className="text-xs font-semibold text-red-600 mt-2">{formError}</p>}
-          </section>
-
+        <div className="space-y-4">
           {/* Search & Low Filter */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="relative w-full sm:w-72">
@@ -294,7 +343,9 @@ export default function InventoryPage() {
                 <div
                   key={item.id}
                   className={`bg-white dark:bg-[#181a20] rounded-2xl border p-4 shadow-xs flex flex-col justify-between gap-3 ${
-                    isLow ? "border-red-300 bg-red-50/30" : "border-zinc-200/80 dark:border-white/10"
+                    isLow
+                      ? "border-red-300 dark:border-red-500/40 bg-red-50/30 dark:bg-red-500/10"
+                      : "border-zinc-200/80 dark:border-white/10"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -305,7 +356,7 @@ export default function InventoryPage() {
                       </div>
                       {item.supplier && <div className="text-xs text-zinc-500 dark:text-zinc-400">Supplier: {item.supplier}</div>}
                     </div>
-                    <div className="text-right">
+                    <div className="text-right tabular-nums">
                       <div className={`text-xl font-black ${isLow ? "text-red-700 dark:text-red-300" : "text-zinc-900 dark:text-zinc-50"}`}>
                         {item.currentStock} <span className="text-xs font-bold">{item.unit}</span>
                       </div>
@@ -327,7 +378,7 @@ export default function InventoryPage() {
                         setAdjustQty("");
                         setAdjustReason("Restock purchase");
                       }}
-                      className="px-3 py-1.5 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-1"
+                      className="px-3 py-1.5 min-h-9 rounded-lg bg-emerald-100 dark:bg-emerald-500/20 hover:bg-emerald-200 dark:hover:bg-emerald-500/30 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-1"
                     >
                       <PlusIcon size={13} />
                       <span>Restock</span>
@@ -358,7 +409,7 @@ export default function InventoryPage() {
                     <button
                       type="button"
                       onClick={() => setDeletingInv(item)}
-                      className="px-2.5 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 text-red-700 dark:text-red-300 text-xs font-bold ml-auto"
+                      className="px-2.5 py-1.5 min-h-9 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300 text-xs font-bold ml-auto"
                     >
                       Delete
                     </button>

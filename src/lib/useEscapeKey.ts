@@ -40,4 +40,4 @@ export function useEscapeKey(active: boolean, onEscape: () => void) {
 
 /** Standard overlay classes so every POS popup looks and animates the same. */
 export const OVERLAY_CLASS =
-  "fixed inset-0 z-50 bg-zinc-950/60 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in";
+  "fixed inset-0 z-50 bg-zinc-950/70 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 pos-backdrop-in";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { DishImage } from "@/components/DishImage";
 import { AlertTriangleIcon, BellIcon, CheckIcon, ReceiptIcon, SearchIcon, VegBadge } from "@/components/Icons";
 import { useStore } from "@/lib/store";
@@ -17,7 +17,7 @@ export default function TableMenuPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-[#f6f5f1] text-zinc-500 font-semibold">
+        <div className="min-h-screen flex items-center justify-center bg-[#f6f5f1] dark:bg-[#0f1115] text-zinc-500 dark:text-zinc-400 font-semibold">
           Loading menu...
         </div>
       }
@@ -34,6 +34,18 @@ function TableMenuInner() {
   const [search, setSearch] = useState("");
   const [vegOnly, setVegOnly] = useState(false);
   const [lastFeedback, setLastFeedback] = useState<string | null>(null);
+  const [callCooldown, setCallCooldown] = useState(false);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const isDark = window.localStorage.getItem("ponnusami_theme") === "dark";
+    document.documentElement.classList.toggle("dark", isDark);
+    return () => {
+      if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+      if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+    };
+  }, []);
 
   if (!ready) {
     return (
@@ -87,11 +99,17 @@ function TableMenuInner() {
     return matchCat && matchSearch && matchVeg;
   });
 
+  const isBlocked = table.status === "BLOCKED";
+
   function handleCall(reason: WaiterCallReason) {
-    if (!table) return;
+    if (!table || isBlocked || callCooldown) return;
     callWaiter(table.id, reason);
     setLastFeedback(`${REASON_LABEL[reason]} for Table ${table.name} — our staff is on the way!`);
-    setTimeout(() => setLastFeedback(null), 5000);
+    setCallCooldown(true);
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    if (cooldownTimerRef.current) clearTimeout(cooldownTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => setLastFeedback(null), 5000);
+    cooldownTimerRef.current = setTimeout(() => setCallCooldown(false), 10000);
   }
 
   return (
@@ -246,35 +264,56 @@ function TableMenuInner() {
             );
           })}
         </div>
+        {filteredMenu.length === 0 && (
+          <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-10 text-center space-y-3">
+            <p className="text-sm font-semibold text-zinc-500 dark:text-zinc-400">
+              No dishes match your current search or filter.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setSelectedCat("ALL");
+                setVegOnly(false);
+              }}
+              className="min-h-11 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition-colors"
+            >
+              Show Full Menu
+            </button>
+          </div>
+        )}
       </main>
 
       {/* Sticky Bottom Customer Service Bell Bar */}
       <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 dark:bg-[#14161b]/95 backdrop-blur-md border-t border-zinc-200 dark:border-white/10 shadow-[0_-4px_20px_rgba(24,24,27,0.08)]">
-        <div className="max-w-5xl mx-auto px-4 py-3 flex items-center gap-2.5">
+        <div className="max-w-5xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3 grid grid-cols-3 sm:flex items-center gap-2">
           <button
             type="button"
+            disabled={isBlocked || callCooldown}
             onClick={() => handleCall("WAITER")}
-            className="flex-1 py-3.5 px-4 rounded-2xl bg-red-700 hover:bg-red-800 active:scale-[0.98] text-white font-extrabold text-sm sm:text-base flex items-center justify-center gap-2 shadow-md transition-all"
+            className="sm:flex-1 min-h-11 py-2.5 sm:py-3.5 px-2.5 sm:px-4 rounded-2xl bg-red-700 hover:bg-red-800 disabled:opacity-50 active:scale-[0.98] text-white font-extrabold text-xs sm:text-base flex items-center justify-center gap-1.5 sm:gap-2 shadow-md transition-all"
           >
-            <BellIcon size={18} />
-            <span>Call Waiter</span>
+            <BellIcon size={16} className="shrink-0" />
+            <span className="truncate">{isBlocked ? "Unavailable" : callCooldown ? "Notified" : "Call Waiter"}</span>
           </button>
 
           <button
             type="button"
+            disabled={isBlocked || callCooldown}
             onClick={() => handleCall("WATER")}
-            className="py-3.5 px-4 rounded-2xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 active:scale-[0.98] text-zinc-900 dark:text-zinc-50 font-bold text-xs sm:text-sm transition-all shrink-0"
+            className="min-h-11 py-2.5 sm:py-3.5 px-2.5 sm:px-4 rounded-2xl bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 disabled:opacity-50 active:scale-[0.98] text-zinc-900 dark:text-zinc-50 font-bold text-xs sm:text-sm transition-all shrink-0"
           >
-            Need Water
+            Water
           </button>
 
           <button
             type="button"
+            disabled={isBlocked || callCooldown}
             onClick={() => handleCall("BILL")}
-            className="py-3.5 px-4 rounded-2xl bg-zinc-900 dark:bg-zinc-800 hover:bg-zinc-800 active:scale-[0.98] text-white font-bold text-xs sm:text-sm flex items-center gap-1.5 transition-all shrink-0"
+            className="min-h-11 py-2.5 sm:py-3.5 px-2.5 sm:px-4 rounded-2xl bg-zinc-900 dark:bg-white/15 hover:bg-zinc-800 dark:hover:bg-white/25 disabled:opacity-50 active:scale-[0.98] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition-all shrink-0"
           >
-            <ReceiptIcon size={15} />
-            <span>Ask for Bill</span>
+            <ReceiptIcon size={15} className="shrink-0" />
+            <span className="truncate">Ask Bill</span>
           </button>
         </div>
       </div>

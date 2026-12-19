@@ -155,8 +155,13 @@ export default function ReportsPage() {
       b.total,
       b.voidReason ?? "",
     ]);
+    const safeCsvCell = (v: unknown) => {
+      const s = String(v ?? "");
+      const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const csv = [header, ...rows]
-      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      .map((r) => r.map(safeCsvCell).join(","))
       .join("\n");
 
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -213,8 +218,16 @@ export default function ReportsPage() {
       <div class="divider"></div>
       <div class="row"><span>Subtotal</span><span>Rs.${bill.subtotal}</span></div>
       ${discountHtml}
-      <div class="row"><span>CGST (${settings.gstPercent / 2}%)</span><span>Rs.${bill.cgst.toFixed(2)}</span></div>
-      <div class="row"><span>SGST (${settings.gstPercent / 2}%)</span><span>Rs.${bill.sgst.toFixed(2)}</span></div>
+      <div class="row"><span>CGST (${
+        bill.subtotal - bill.discountAmount > 0
+          ? Number(((bill.cgst / (bill.subtotal - bill.discountAmount)) * 100).toFixed(2))
+          : settings.gstPercent / 2
+      }%)</span><span>Rs.${bill.cgst.toFixed(2)}</span></div>
+      <div class="row"><span>SGST (${
+        bill.subtotal - bill.discountAmount > 0
+          ? Number(((bill.sgst / (bill.subtotal - bill.discountAmount)) * 100).toFixed(2))
+          : settings.gstPercent / 2
+      }%)</span><span>Rs.${bill.sgst.toFixed(2)}</span></div>
       <div class="row total"><span>TOTAL</span><span>Rs.${bill.total}</span></div>
       <div class="sub" style="margin-top:4px;">Paid via: ${escapeHtml(paidLabel)}</div>
       ${bill.voided && bill.voidReason ? `<div class="sub">Void Reason: ${escapeHtml(bill.voidReason)}</div>` : ""}
@@ -235,7 +248,9 @@ export default function ReportsPage() {
           ? "VOID EXPENSE"
           : l.action === "APPLY_DISCOUNT"
             ? "DISCOUNT"
-            : "CANCEL KOT ITEM",
+            : l.action === "STAFF_UPDATED"
+              ? "STAFF UPDATED"
+              : "CANCEL KOT ITEM",
       l.refLabel,
       l.details,
       l.amount,
@@ -243,8 +258,13 @@ export default function ReportsPage() {
       l.requestedBy,
       l.approvedBy,
     ]);
+    const safeCsvCell = (v: unknown) => {
+      const s = String(v ?? "");
+      const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+      return `"${neutralized.replace(/"/g, '""')}"`;
+    };
     const csv = [header, ...rows]
-      .map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(","))
+      .map((r) => r.map(safeCsvCell).join(","))
       .join("\n");
 
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -277,8 +297,10 @@ export default function ReportsPage() {
               key={r.id}
               type="button"
               onClick={() => setRange(r.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold ${
-                range === r.id ? "bg-zinc-900 text-white shadow-sm" : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
+              className={`px-3.5 py-2 min-h-10 rounded-xl text-xs font-bold ${
+                range === r.id
+                  ? "bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-900 shadow-sm"
+                  : "bg-white dark:bg-[#181a20] border border-zinc-200/80 dark:border-white/10 text-zinc-700 dark:text-zinc-200"
               }`}
             >
               {r.label}
@@ -318,19 +340,19 @@ export default function ReportsPage() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-6">
         <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs">
           <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Total Revenue</div>
-          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1">₹{totalRevenue.toLocaleString("en-IN")}</div>
+          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1 tabular-nums">₹{totalRevenue.toLocaleString("en-IN")}</div>
         </div>
         <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs">
           <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Total Bills</div>
-          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1">{totalBills}</div>
+          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1 tabular-nums">{totalBills}</div>
         </div>
         <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs">
           <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Avg. Bill Value</div>
-          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1">₹{avgBill.toLocaleString("en-IN")}</div>
+          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1 tabular-nums">₹{avgBill.toLocaleString("en-IN")}</div>
         </div>
         <div className="bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-4 shadow-xs">
           <div className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">GST Collected (CGST + SGST)</div>
-          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1">₹{totalGst.toFixed(2)}</div>
+          <div className="text-2xl font-black text-zinc-900 dark:text-zinc-50 mt-1 tabular-nums">₹{totalGst.toFixed(2)}</div>
         </div>
       </div>
 
@@ -398,7 +420,7 @@ export default function ReportsPage() {
 
           {/* Top Dishes & Recent Bills */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            <section className="lg:col-span-5 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
+            <section className="min-w-0 lg:col-span-5 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
               <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50 mb-3">Top-Selling Dishes</h2>
               <div className="divide-y divide-zinc-100 dark:divide-white/10 text-sm">
                 {topDishes.map((d, idx) => (
@@ -418,7 +440,7 @@ export default function ReportsPage() {
               </div>
             </section>
 
-            <section className="lg:col-span-7 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs">
+            <section className="min-w-0 lg:col-span-7 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs overflow-hidden">
               <h2 className="text-base font-extrabold text-zinc-900 dark:text-zinc-50 mb-3 flex items-center gap-2">
                 <ReceiptIcon size={16} />
                 <span>Bill History ({filteredBills.length})</span>
@@ -474,7 +496,7 @@ export default function ReportsPage() {
                             </span>
                           )}
                         </td>
-                        <td className="py-2.5 pr-3 text-zinc-500 dark:text-zinc-400">
+                        <td className="py-2.5 pr-3 text-zinc-500 dark:text-zinc-400 tabular-nums">
                           {new Date(b.paidAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
                         </td>
                         <td className={`py-2.5 pr-3 text-right font-extrabold text-zinc-900 dark:text-zinc-50 tabular-nums ${b.voided ? "line-through" : ""}`}>
@@ -485,11 +507,11 @@ export default function ReportsPage() {
                             <button
                               type="button"
                               onClick={() => reprintBill(b)}
-                              className="p-1.5 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors"
+                              className="min-w-10 min-h-10 p-2 rounded-lg bg-zinc-100 dark:bg-white/10 hover:bg-zinc-200 dark:hover:bg-white/15 text-zinc-700 dark:text-zinc-200 transition-colors flex items-center justify-center"
                               title={`Reprint Bill #${b.billNumber}`}
                               aria-label={`Reprint Bill #${b.billNumber}`}
                             >
-                              <PrinterIcon size={13} />
+                              <PrinterIcon size={14} />
                             </button>
                             {b.voided ? (
                               <span className="text-[11px] font-semibold text-zinc-400">Logged</span>
@@ -497,7 +519,7 @@ export default function ReportsPage() {
                               <button
                                 type="button"
                                 onClick={() => setVoidTargetBill(b)}
-                                className="px-2.5 py-1 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300 font-bold text-[11px] transition-colors"
+                                className="min-h-10 px-3 py-1.5 rounded-lg bg-red-50 dark:bg-red-500/15 hover:bg-red-100 dark:hover:bg-red-500/25 text-red-700 dark:text-red-300 font-bold text-xs transition-colors"
                               >
                                 Void
                               </button>
@@ -515,7 +537,7 @@ export default function ReportsPage() {
       )}
 
       {/* Anti-Theft Void & Cancel Audit Log */}
-      <section className="mt-6 bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs space-y-4">
+      <section className="mt-6 min-w-0 overflow-hidden bg-white dark:bg-[#181a20] rounded-2xl border border-zinc-200/80 dark:border-white/10 p-5 shadow-xs space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-red-50 dark:bg-red-500/15 text-red-700 dark:text-red-300 flex items-center justify-center shrink-0">
@@ -536,8 +558,8 @@ export default function ReportsPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex bg-zinc-100 dark:bg-white/10 p-1 rounded-xl text-xs font-bold">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
+            <div className="flex max-w-full overflow-x-auto no-scrollbar bg-zinc-100 dark:bg-white/10 p-1 rounded-xl text-xs font-bold">
               {(
                 [
                   ["ALL", "All"],
@@ -545,6 +567,7 @@ export default function ReportsPage() {
                   ["VOID_BILL", "Voided Bills"],
                   ["VOID_EXPENSE", "Voided Expenses"],
                   ["APPLY_DISCOUNT", "Discounts"],
+                  ["STAFF_UPDATED", "Staff"],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -610,7 +633,9 @@ export default function ReportsPage() {
                             ? "bg-red-100 dark:bg-red-500/20 text-red-700 dark:text-red-300"
                             : log.action === "APPLY_DISCOUNT"
                               ? "bg-sky-100 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300"
-                              : "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300"
+                              : log.action === "STAFF_UPDATED"
+                                ? "bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300"
+                                : "bg-amber-100 dark:bg-amber-500/20 text-amber-800 dark:text-amber-300"
                         }`}
                       >
                         {log.action === "VOID_BILL"
@@ -619,7 +644,9 @@ export default function ReportsPage() {
                             ? "VOID EXPENSE"
                             : log.action === "APPLY_DISCOUNT"
                               ? "DISCOUNT"
-                              : "KOT CANCEL"}
+                              : log.action === "STAFF_UPDATED"
+                                ? "STAFF UPDATED"
+                                : "KOT CANCEL"}
                       </span>
                     </td>
                     <td className="py-2.5 pr-3 font-bold text-zinc-900 dark:text-zinc-50 whitespace-nowrap">
